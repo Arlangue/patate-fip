@@ -218,6 +218,10 @@ unsafe fn centred(window: isize, current: &Rect) -> Option<(i32, i32)> {
 /// Top-left corner that centres a `width` x `height` window in an area given as
 /// `(left, top, right, bottom)`. A window larger than the area starts at its
 /// top-left corner rather than above or beyond it.
+///
+/// Compiled off Windows for the tests only: `centred` is the sole caller, and it
+/// is Win32 code, so the function would otherwise be dead there.
+#[cfg(any(windows, test))]
 fn centred_in(area: (i32, i32, i32, i32), width: i32, height: i32) -> (i32, i32) {
     let (left, top, right, bottom) = area;
     (
