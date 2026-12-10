@@ -15,7 +15,7 @@ live track information and **Last.fm** scrobbling.
 │    FIP Groove                ││ Audio playing   Volume ████████░░ 80%       │
 │    …                         ││ Last.fm alice · scrobbling on · 3 this session│
 └──────────────────────────────┘└─────────────────────────────────────────────┘
- ↑↓ select · enter play · space pause · x stop · +/- vol · m mute · s scrobble · a account · ? help · q quit
+ ↑↓ select · enter play · space pause · x stop · +/- or ←→ vol · m mute · s scrobble · a account · ? help · q quit
 ```
 
 ## Features
@@ -44,6 +44,15 @@ cargo build --release
 ./target/release/patate-fip
 ```
 
+On Windows the `.exe` also gets the icon and version metadata: `build.rs` hands
+`assets/patate-fip.ico` to `rc.exe` from the Windows SDK (installed with the
+MSVC build tools). If the resource compiler is missing the build still succeeds,
+just without the icon. The icon is generated, not hand-drawn — redraw it with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File assets/make-icon.ps1
+```
+
 ## Usage
 
 ```sh
@@ -58,7 +67,7 @@ patate-fip --set-lastfm-secret # store the matching API secret
 ```
 
 Keys: `↑`/`↓` (or `k`/`j`) select, `Enter` play, `Space` pause/resume, `x` stop,
-`+`/`-` volume, `m` mute, `s` toggle scrobbling, `a` Last.fm account (sign in
+`+`/`-` (or `→`/`←`) volume, `m` mute, `s` toggle scrobbling, `a` Last.fm account (sign in
 or out), `r` refresh track info, `w` open the station website, `?` help,
 `q` quit.
 

@@ -25,6 +25,9 @@ const EVENT_POLL: Duration = Duration::from_millis(200);
 /// also means an abrupt exit loses at most the last second of changes.
 const CONFIG_SAVE_DELAY: Duration = Duration::from_millis(800);
 const MAX_RECENT: usize = 4;
+/// Fine enough to pick any whole percent, coarse enough that one keystroke is
+/// still a clear change.
+const VOLUME_STEP_PERCENT: i32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Playback {
@@ -238,8 +241,10 @@ impl App {
             KeyCode::Enter => self.play_selected(),
             KeyCode::Char(' ') => self.toggle_pause(),
             KeyCode::Char('x') => self.stop(),
-            KeyCode::Char('+') | KeyCode::Char('=') => self.change_volume(0.05),
-            KeyCode::Char('-') => self.change_volume(-0.05),
+            KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Right => {
+                self.change_volume(VOLUME_STEP_PERCENT)
+            }
+            KeyCode::Char('-') | KeyCode::Left => self.change_volume(-VOLUME_STEP_PERCENT),
             KeyCode::Char('m') => self.toggle_mute(),
             KeyCode::Char('s') => self.toggle_scrobbling(),
             KeyCode::Char('r') => self.refresh_metadata(),
@@ -366,9 +371,11 @@ impl App {
         self.set_message("Stopped".to_string());
     }
 
-    fn change_volume(&mut self, delta: f32) {
-        let volume = (self.volume + delta).clamp(0.0, 1.5);
-        self.set_volume(volume);
+    /// Moves the volume by whole percentage points. Working in percent keeps
+    /// repeated 1% steps from drifting on f32 rounding and keeps the message in
+    /// step with the value that is actually applied.
+    fn change_volume(&mut self, delta_percent: i32) {
+        self.set_volume(stepped_volume(self.volume, delta_percent));
     }
 
     fn set_volume(&mut self, volume: f32) {
@@ -377,7 +384,7 @@ impl App {
             self.last_volume = self.volume;
         }
         let _ = self.audio_tx.send(AudioCmd::SetVolume(self.volume));
-        self.set_message(format!("Volume {:.0}%", self.volume * 100.0));
+        self.set_message(format!("Volume {}%", volume_percent(self.volume)));
         self.schedule_config_save();
     }
 
@@ -388,7 +395,7 @@ impl App {
             self.set_message("Muted".to_string());
         } else {
             self.set_volume(self.last_volume);
-            self.set_message(format!("Volume {:.0}%", self.volume * 100.0));
+            self.set_message(format!("Volume {}%", volume_percent(self.volume)));
         }
     }
 
@@ -771,6 +778,18 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The volume as a whole percent, matching the value the UI and the status line
+/// show for a stored `f32` gain.
+fn volume_percent(volume: f32) -> i32 {
+    (volume * 100.0).round() as i32
+}
+
+/// Applies `delta_percent` whole-point steps to a gain, clamped to the range the
+/// mixer accepts: silence up to the 150% boost.
+fn stepped_volume(volume: f32, delta_percent: i32) -> f32 {
+    ((volume_percent(volume) + delta_percent) as f32 / 100.0).clamp(0.0, 1.5)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -803,6 +822,23 @@ mod tests {
     fn open_url_rejects_unescapable_urls() {
         assert!(open_url("https://example.invalid/?a=1&b=2\"&calc").is_err());
         assert!(open_url("https://example.invalid/\nwhoami").is_err());
+    }
+
+    #[test]
+    fn volume_steps_by_whole_percent() {
+        // One step is 1%, and the value lands on an exact percent.
+        assert_eq!(volume_percent(stepped_volume(0.50, 1)), 51);
+        assert_eq!(volume_percent(stepped_volume(0.51, -1)), 50);
+        // Stepping up then down returns to the same gain.
+        assert_eq!(stepped_volume(stepped_volume(0.42, 1), -1), 0.42);
+        // A hundred steps from 0.85 saturate at the 150% ceiling instead of
+        // overshooting, and stepping down from silence stays at silence.
+        let mut volume: f32 = 0.85;
+        for _ in 0..100 {
+            volume = stepped_volume(volume, VOLUME_STEP_PERCENT);
+        }
+        assert_eq!(volume, 1.5);
+        assert_eq!(stepped_volume(0.0, -VOLUME_STEP_PERCENT), 0.0);
     }
 
     #[test]

@@ -309,7 +309,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let hint = if app.show_help {
         " esc close help "
     } else {
-        " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} x stop \u{00b7} +/- vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} r refresh \u{00b7} w site \u{00b7} ? help \u{00b7} q quit "
+        " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} x stop \u{00b7} +/- or \u{2190}\u{2192} vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} r refresh \u{00b7} w site \u{00b7} ? help \u{00b7} q quit "
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(hint, Style::new().fg(DIM))))
@@ -334,7 +334,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         ("enter", "play the selected station"),
         ("space", "pause / resume"),
         ("x", "stop playback"),
-        ("+ / -", "volume"),
+        ("+ / -, \u{2190} / \u{2192}", "volume (1% steps)"),
         ("m", "mute"),
         ("s", "toggle Last.fm scrobbling"),
         ("r", "refresh track information"),
