@@ -54,11 +54,14 @@ pub struct App {
     pub selected: usize,
     pub playing: Option<usize>,
     pub track: Option<Track>,
+    /// Reason the provider gave when it had no track to show, if any.
+    pub meta_note: Option<String>,
     pub on_air: bool,
     pub playback: Playback,
     pub volume: f32,
     pub scrobble_enabled: bool,
     pub lastfm_ready: bool,
+    pub lastfm_key_present: bool,
     pub lastfm_authenticated: bool,
     pub lastfm_user: Option<String>,
     pub heard: Duration,
@@ -107,9 +110,14 @@ impl App {
         let lastfm_ready = client.has_credentials();
         let lastfm_authenticated = client.is_authenticated();
         let lastfm_user = config.lastfm.username.clone();
+        let lastfm = config.lastfm.resolved();
+        let lastfm_key_present = lastfm.has_key();
+        let lastfm_secret_present = lastfm.has_secret();
 
-        let message = if !lastfm_ready {
-            "Last.fm secret missing: set LASTFM_API_SECRET or lastfm.api_secret".to_string()
+        let message = if !lastfm_key_present {
+            "Last.fm key missing: run `patate-fip --set-lastfm-key`".to_string()
+        } else if !lastfm_secret_present {
+            "Last.fm secret missing: run `patate-fip --set-lastfm-secret`".to_string()
         } else if !lastfm_authenticated {
             "Last.fm: press `a` to sign in".to_string()
         } else {
@@ -124,9 +132,11 @@ impl App {
             selected,
             playing: None,
             track: None,
+            meta_note: None,
             on_air: false,
             playback: Playback::Idle,
             lastfm_ready,
+            lastfm_key_present,
             lastfm_authenticated,
             lastfm_user,
             heard: Duration::ZERO,
@@ -260,10 +270,12 @@ impl App {
     fn account_action(&mut self) {
         if !self.lastfm_ready {
             self.account = AccountDialog::Menu;
-            self.set_message(
-                "Last.fm API secret missing: set LASTFM_API_SECRET or lastfm.api_secret"
-                    .to_string(),
-            );
+            let message = if !self.lastfm_key_present {
+                "Last.fm API key missing: run `patate-fip --set-lastfm-key`"
+            } else {
+                "Last.fm API secret missing: run `patate-fip --set-lastfm-secret`"
+            };
+            self.set_message(message.to_string());
             return;
         }
 
@@ -303,6 +315,7 @@ impl App {
     fn preview_selection(&mut self) {
         if self.playing.is_none() {
             self.track = None;
+            self.meta_note = None;
             self.on_air = false;
             self.heard = Duration::ZERO;
             let _ = self.meta_tx.send(MetaCmd::Watch(self.selected));
@@ -313,6 +326,7 @@ impl App {
         let station = &STATIONS[self.selected];
         self.playing = Some(self.selected);
         self.track = None;
+        self.meta_note = None;
         self.on_air = false;
         self.heard = Duration::ZERO;
         self.playback = Playback::Playing;
@@ -347,6 +361,7 @@ impl App {
         self.playback = Playback::Idle;
         self.on_air = false;
         self.track = None;
+        self.meta_note = None;
         self.heard = Duration::ZERO;
         self.set_message("Stopped".to_string());
     }
@@ -516,8 +531,9 @@ impl App {
             dirty = true;
             match event {
                 MetaEvent::Track(track) => self.on_track(track),
-                MetaEvent::NoTrack(_reason) => {
+                MetaEvent::NoTrack(reason) => {
                     self.on_air = false;
+                    self.meta_note = Some(reason);
                 }
             }
         }
@@ -603,6 +619,7 @@ impl App {
     }
 
     fn on_track(&mut self, track: Track) {
+        self.meta_note = None;
         let changed = self.track.as_ref().map(Track::dedupe_key).as_deref()
             != Some(track.dedupe_key().as_str());
 

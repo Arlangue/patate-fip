@@ -4,6 +4,7 @@ A terminal radio player for **La Patate Douce** and every **FIP** webradio, with
 live track information and **Last.fm** scrobbling.
 
 ```
+ ((o))  patate·fip                                        la patate douce · fip
 ┌ Stations ────────────────────┐┌ Now playing ───────────────────────────────┐
 │ La Patate Douce              ││ FIP  La radio la plus éclectique du monde  │
 │  ▸ La Patate Douce           ││                                             │
@@ -26,7 +27,8 @@ live track information and **Last.fm** scrobbling.
 - Last.fm "now playing" updates and scrobbles following Last.fm's radio rules
   (track ≥ 30 s, listened for at least half its length or 4 minutes).
 - Sign in and out of Last.fm without leaving the player (`a`).
-- Config stored outside the repository; secrets never end up in git.
+- No Last.fm key or secret ships with the player; credentials stay in your config
+  file, outside the repository.
 
 ## Requirements
 
@@ -51,6 +53,8 @@ patate-fip --list              # list station keys
 patate-fip --now fip           # print what is on air and exit
 patate-fip --no-scrobble       # disable scrobbling for this run
 patate-fip --probe fip         # decode 4 s and test the audio device
+patate-fip --set-lastfm-key    # store your own Last.fm API key
+patate-fip --set-lastfm-secret # store the matching API secret
 ```
 
 Keys: `↑`/`↓` (or `k`/`j`) select, `Enter` play, `Space` pause/resume, `x` stop,
@@ -79,10 +83,32 @@ or out), `r` refresh track info, `w` open the station website, `?` help,
 
 ## Last.fm
 
-Scrobbling needs two things: the API **key** (already built in) and the API
-**secret**, which is not shipped in the source. Store the secret once:
+Scrobbling is optional. **patate-fip ships no Last.fm API key and no secret**:
+since 1 December 2026 a key only works for the Last.fm account that owns it, so
+every user has to provide their own pair. They are stored in your config file,
+outside the repository, and are never committed.
+
+You need an API **key** *and* its API **secret** (the secret is required to sign
+every write call). Two ways to get them:
+
+1. **Subscribe to Last.fm Pro** — [Last.fm Pro](https://www.last.fm/pro)
+   (€4.99/month or €49.99/year) is what Last.fm now asks from anyone who holds a
+   key. Create your own at <https://www.last.fm/api/account/create>; the key
+   comes with the secret on the same page.
+2. **Reuse a key from another large open-source scrobbler** — some projects
+   still publish their key *and* secret in their source. A key on its own is not
+   enough here: signing needs the secret too. This works because Last.fm keeps
+   the scrobbling methods (`auth.getToken`, `auth.getSession`,
+   `track.updateNowPlaying`, `track.scrobble`) free of the Pro requirement, so
+   an existing key keeps scrobbling. Remember that such a key belongs to that
+   project: it can be revoked or throttled at any moment, and Last.fm's terms
+   expect each application to use its own key.
+
+Store them once:
 
 ```sh
+patate-fip --set-lastfm-key
+# paste the key, press Enter
 patate-fip --set-lastfm-secret
 # paste the secret, press Enter
 ```
@@ -104,10 +130,11 @@ Useful diagnostics:
 
 ```sh
 patate-fip --check-lastfm   # checks key + secret + signature, changes nothing
-patate-fip --show-config    # prints the config path and redacted settings
+patate-fip --show-config    # config path and settings (secrets masked)
 ```
 
-Environment variables override the config file:
+Environment variables override the config file, which is handy for a one-off run
+without writing anything to disk:
 
 - `LASTFM_API_KEY`
 - `LASTFM_API_SECRET`
@@ -165,8 +192,14 @@ src/
 
 ## Troubleshooting
 
+- **"API key missing"** — patate-fip does not carry a key: run
+  `patate-fip --set-lastfm-key` or export `LASTFM_API_KEY` (see
+  [Last.fm](#lastfm)).
 - **"API secret missing"** — run `patate-fip --set-lastfm-secret` or export
   `LASTFM_API_SECRET`.
+- **"Invalid API key"** on the authorisation page — the key is not valid any
+  more (revoked, or the owning account lost Pro for non-scrobbling methods). Use
+  another key.
 - **No track info** — the station may be between songs or broadcasting a live
   show. The player retries every 8 seconds; `r` forces a refresh.
 - **Audio errors** — run `patate-fip --probe fip` to check the output device and

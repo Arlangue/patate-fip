@@ -254,11 +254,6 @@ fn parse_radiofrance(body: &str, station: &Station) -> Result<Track, String> {
     let _refresh_hint = live.delay_to_refresh;
     let now = live.now.ok_or_else(|| "no track on air".to_string())?;
 
-    let uuid = now
-        .song_uuid
-        .filter(|uuid| !uuid.trim().is_empty())
-        .ok_or_else(|| "no track on air".to_string())?;
-
     let title = clean(&now.first_line);
     let artist = clean(now.second_line.as_deref().unwrap_or_default());
     if title.is_empty() {
@@ -267,6 +262,20 @@ fn parse_radiofrance(body: &str, station: &Station) -> Result<Track, String> {
     if is_station_fluff(&title, station) {
         return Err("station metadata".into());
     }
+
+    // The provider usually identifies an airing with a song UUID, but it does
+    // not always do so (some webradios omit it for part of their playlist). A
+    // real track also carries an on-air clock, which placeholders never have,
+    // so only reject a payload that has neither.
+    let uuid = now
+        .song_uuid
+        .map(|uuid| uuid.trim().to_string())
+        .filter(|uuid| !uuid.is_empty());
+    let id = match (uuid, now.start_time) {
+        (Some(uuid), _) => uuid,
+        (None, Some(start)) => format!("start:{start}"),
+        (None, None) => return Err("no track on air".into()),
+    };
 
     let duration = match (now.start_time, now.end_time) {
         (Some(start), Some(end)) if end > start => {
@@ -288,7 +297,7 @@ fn parse_radiofrance(body: &str, station: &Station) -> Result<Track, String> {
 
     Ok(Track {
         station_key: station.key.to_string(),
-        id: uuid,
+        id,
         title,
         artist,
         album: None,
@@ -425,6 +434,31 @@ mod tests {
             "delayToRefresh": 70000
         }"#;
         assert!(parse_radiofrance(body, station("fip")).is_err());
+    }
+
+    #[test]
+    fn accepts_radiofrance_track_without_uuid() {
+        // Some webradios do not stamp every airing with a song UUID; the on-air
+        // clock is enough to identify it.
+        let body = r#"{
+            "prev": [],
+            "now": {
+                "firstLine": "Too bad",
+                "secondLine": "Jean Tonique",
+                "thirdLine": "Groove",
+                "songUuid": null,
+                "cover": "702162fb-ed9f-4635-bc27-5c7f62e05e11",
+                "startTime": 1796885695,
+                "endTime": 1796885878
+            },
+            "next": [],
+            "delayToRefresh": 120000
+        }"#;
+        let track = parse_radiofrance(body, station("fip-groove")).unwrap();
+        assert_eq!(track.artist, "Jean Tonique");
+        assert_eq!(track.title, "Too bad");
+        assert_eq!(track.id, "start:1796885695");
+        assert_eq!(track.duration, Some(183));
     }
 
     #[test]

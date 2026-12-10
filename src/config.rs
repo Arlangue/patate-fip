@@ -10,11 +10,10 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-/// Public Last.fm API key supplied for this player. A shared secret is still
-/// required for signed write calls; it is never hardcoded here.
-pub const DEFAULT_LASTFM_API_KEY: &str = "d9bb1870d3269646f740544d9def2c95";
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// No Last.fm API key ships with this player: since 1 December 2026 a key is
+/// bound to the Last.fm account that owns it, so every user supplies their own.
+/// The key and its shared secret live in the config file, never in the source.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastFmConfig {
     pub api_key: String,
@@ -23,20 +22,17 @@ pub struct LastFmConfig {
     pub username: Option<String>,
 }
 
-impl Default for LastFmConfig {
-    fn default() -> Self {
-        Self {
-            api_key: DEFAULT_LASTFM_API_KEY.to_string(),
-            api_secret: String::new(),
-            session_key: None,
-            username: None,
-        }
-    }
-}
-
 impl LastFmConfig {
+    pub fn has_key(&self) -> bool {
+        !self.api_key.trim().is_empty()
+    }
+
+    pub fn has_secret(&self) -> bool {
+        !self.api_secret.trim().is_empty()
+    }
+
     pub fn has_credentials(&self) -> bool {
-        !self.api_key.trim().is_empty() && !self.api_secret.trim().is_empty()
+        self.has_key() && self.has_secret()
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -149,13 +145,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_are_usable() {
+    fn no_credentials_are_shipped() {
         let config = Config::default();
-        assert_eq!(config.lastfm.api_key, DEFAULT_LASTFM_API_KEY);
+        assert!(config.lastfm.api_key.is_empty());
         assert!(config.lastfm.api_secret.is_empty());
+        assert!(!config.lastfm.has_key());
+        assert!(!config.lastfm.has_credentials());
         assert!(!config.lastfm.is_authenticated());
         assert!(config.scrobble_enabled);
         assert!((0.0..=1.5).contains(&config.volume));
+    }
+
+    #[test]
+    fn credentials_come_from_the_config_file() {
+        let parsed: Config = serde_json::from_str(
+            r#"{"lastfm":{"api_key":"key","api_secret":"secret","session_key":"sk"}}"#,
+        )
+        .unwrap();
+        assert!(parsed.lastfm.has_credentials());
+        assert!(parsed.lastfm.is_authenticated());
     }
 
     #[test]
@@ -164,6 +172,7 @@ mod tests {
             volume: 0.5,
             ..Config::default()
         };
+        config.lastfm.api_key = "key".into();
         config.lastfm.session_key = Some("abc".into());
         config.lastfm.api_secret = "secret".into();
         let json = serde_json::to_string(&config).unwrap();
@@ -177,7 +186,7 @@ mod tests {
     fn missing_fields_fall_back_to_defaults() {
         let parsed: Config = serde_json::from_str(r#"{"volume":0.25}"#).unwrap();
         assert_eq!(parsed.volume, 0.25);
-        assert_eq!(parsed.lastfm.api_key, DEFAULT_LASTFM_API_KEY);
+        assert!(parsed.lastfm.api_key.is_empty());
         assert!(parsed.scrobble_enabled);
     }
 }

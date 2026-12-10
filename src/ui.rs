@@ -17,16 +17,26 @@ const GOOD: Color = Color::Rgb(140, 220, 140);
 const BAD: Color = Color::Rgb(255, 120, 120);
 const SELECTED_BG: Color = Color::Rgb(52, 36, 66);
 
+/// Width of the wordmark line, in terminal cells. Used to reserve room for the
+/// small tagline rendered on the right of the header.
+const LOGO_WIDTH: u16 = 18;
+
 pub fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
-    let outer = Layout::vertical([Constraint::Min(8), Constraint::Length(1)]).split(area);
+    let outer = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(8),
+        Constraint::Length(1),
+    ])
+    .split(area);
     let left_width = if area.width >= 86 { 31 } else { 25 };
     let columns =
-        Layout::horizontal([Constraint::Length(left_width), Constraint::Min(24)]).split(outer[0]);
+        Layout::horizontal([Constraint::Length(left_width), Constraint::Min(24)]).split(outer[1]);
 
+    draw_header(frame, outer[0]);
     draw_stations(frame, app, columns[0]);
     draw_now_playing(frame, app, columns[1]);
-    draw_footer(frame, app, outer[1]);
+    draw_footer(frame, app, outer[2]);
 
     if app.show_help {
         draw_help(frame, area);
@@ -35,6 +45,43 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.account != AccountDialog::Closed {
         draw_account(frame, app, area);
     }
+}
+
+/// One-line product mark: a broadcasting dot with two waves on each side, then
+/// the wordmark. Plain ASCII on purpose: the geometric-shape glyphs used for the
+/// station markers had to go because Windows console fonts draw them as "?".
+fn logo() -> Line<'static> {
+    Line::from(vec![
+        Span::raw(" "),
+        Span::styled("((", Style::new().fg(ACCENT_ALT).bold()),
+        Span::styled("o", Style::new().fg(ACCENT).bold()),
+        Span::styled("))", Style::new().fg(ACCENT_ALT).bold()),
+        Span::raw("  "),
+        Span::styled("patate", Style::new().fg(ACCENT).bold()),
+        Span::styled("\u{00b7}", Style::new().fg(DIM)),
+        Span::styled("fip", Style::new().fg(ACCENT_ALT).bold()),
+    ])
+}
+
+fn draw_header(frame: &mut Frame, area: Rect) {
+    // Below this width the tagline would collide with the mark, so the logo
+    // keeps the line to itself.
+    if area.width < LOGO_WIDTH + 24 {
+        frame.render_widget(Paragraph::new(logo()), area);
+        return;
+    }
+
+    let columns =
+        Layout::horizontal([Constraint::Length(LOGO_WIDTH), Constraint::Min(0)]).split(area);
+    frame.render_widget(Paragraph::new(logo()), columns[0]);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "la patate douce \u{00b7} fip ",
+            Style::new().fg(DIM).italic(),
+        )))
+        .alignment(Alignment::Right),
+        columns[1],
+    );
 }
 
 fn draw_stations(frame: &mut Frame, app: &App, area: Rect) {
@@ -51,13 +98,11 @@ fn draw_stations(frame: &mut Frame, app: &App, area: Rect) {
             let selected = index == app.selected;
             let playing = app.playing == Some(index);
 
-            let marker = if playing {
-                "\u{25b6}"
-            } else if selected {
-                "\u{25b8}"
-            } else {
-                " "
-            };
+            // ASCII only: the geometric triangles (U+25B6 / U+25B8) are missing
+            // from the monospace fonts shipped with Windows consoles, which draw
+            // them as "?" instead. The cursor and the on-air station are told
+            // apart by colour, not by a second glyph.
+            let marker = if playing || selected { ">" } else { " " };
             let suffix = if playing && app.playback == Playback::Paused {
                 " (paused)"
             } else {
@@ -136,12 +181,15 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect) {
         }
         lines.push(Line::from(artist));
     } else {
+        let placeholder = match (app.playing.is_some(), app.meta_note.as_deref()) {
+            (true, Some(reason)) => {
+                format!("Waiting for track information\u{2026} ({reason})")
+            }
+            (true, None) => "Waiting for track information\u{2026}".to_string(),
+            _ => "Press Enter to tune in".to_string(),
+        };
         lines.push(Line::from(Span::styled(
-            if app.playing.is_some() {
-                "Waiting for track information\u{2026}"
-            } else {
-                "Press Enter to tune in"
-            },
+            placeholder,
             Style::new().fg(DIM).italic(),
         )));
         lines.push(Line::from(""));
@@ -320,23 +368,46 @@ fn draw_account(frame: &mut Frame, app: &App, area: Rect) {
     let mut lines: Vec<Line> = Vec::new();
     match app.account {
         AccountDialog::Menu if !app.lastfm_ready => {
+            let key_missing = !app.lastfm_key_present;
+            let command = if key_missing {
+                "patate-fip --set-lastfm-key"
+            } else {
+                "patate-fip --set-lastfm-secret"
+            };
+            let env = if key_missing {
+                "LASTFM_API_KEY"
+            } else {
+                "LASTFM_API_SECRET"
+            };
             lines.push(Line::from(Span::styled(
-                "The Last.fm API secret is missing.",
+                if key_missing {
+                    "The Last.fm API key is missing."
+                } else {
+                    "The Last.fm API secret is missing."
+                },
                 Style::new().fg(BAD),
             )));
             lines.push(Line::default());
             lines.push(Line::from(Span::styled(
-                "Store it with `patate-fip --set-lastfm-secret`, or set",
+                format!("Store it with `{command}`, or set {env}."),
                 Style::new().fg(Color::Gray),
             )));
+            lines.push(Line::default());
             lines.push(Line::from(Span::styled(
-                "LASTFM_API_SECRET, for this API key:",
-                Style::new().fg(Color::Gray),
-            )));
-            lines.push(Line::from(Span::styled(
-                truncate(&app.config.lastfm.api_key, inner),
+                "No credentials ship with the player: see the README.",
                 Style::new().fg(DIM),
             )));
+            if !key_missing {
+                let shown = if app.config.lastfm.api_key.is_empty() {
+                    "(from LASTFM_API_KEY)"
+                } else {
+                    app.config.lastfm.api_key.as_str()
+                };
+                lines.push(Line::from(Span::styled(
+                    truncate(shown, inner),
+                    Style::new().fg(DIM),
+                )));
+            }
         }
         AccountDialog::Menu if app.lastfm_authenticated => {
             lines.push(Line::from(Span::styled(
@@ -489,6 +560,37 @@ fn truncate(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logo_fits_its_reserved_width() {
+        let line = logo();
+        let text: String = line
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(text, " ((o))  patate\u{00b7}fip");
+        assert_eq!(text.chars().count(), LOGO_WIDTH as usize);
+    }
+
+    #[test]
+    fn header_pins_the_logo_left_and_the_tagline_right() {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 1)).unwrap();
+        terminal
+            .draw(|frame| draw_header(frame, frame.area()))
+            .unwrap();
+        let row: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(row.starts_with(" ((o))  patate\u{00b7}fip"));
+        assert!(row.ends_with("la patate douce \u{00b7} fip "));
+        assert_eq!(row.chars().count(), 60);
+    }
 
     #[test]
     fn clock_formats_minutes() {

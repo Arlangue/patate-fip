@@ -35,6 +35,10 @@ struct Cli {
     #[arg(long)]
     auth: bool,
 
+    /// Save the Last.fm API key, read from stdin, into the config file.
+    #[arg(long)]
+    set_lastfm_key: bool,
+
     /// Save the Last.fm API secret, read from stdin, into the config file.
     #[arg(long)]
     set_lastfm_secret: bool,
@@ -66,6 +70,11 @@ fn main() -> Result<()> {
 
     if cli.list {
         list_stations();
+        return Ok(());
+    }
+
+    if cli.set_lastfm_key {
+        save_lastfm_key(&mut config)?;
         return Ok(());
     }
 
@@ -149,7 +158,30 @@ fn print_now_playing(key: &str) -> Result<()> {
     }
 }
 
+fn save_lastfm_key(config: &mut Config) -> Result<()> {
+    println!("No Last.fm API key ships with patate-fip: paste your own.");
+    print!("key> ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    let key = line.trim();
+    if key.is_empty() {
+        bail!("no API key provided");
+    }
+    config.lastfm.api_key = key.to_string();
+    config.save()?;
+    println!("Saved to {}", Config::path().display());
+    println!("The key is stored outside the repository.");
+    Ok(())
+}
+
 fn save_lastfm_secret(config: &mut Config) -> Result<()> {
+    if !config.lastfm.has_key() {
+        bail!(
+            "set the Last.fm API key first (`patate-fip --set-lastfm-key`); \
+             the secret belongs to that key"
+        );
+    }
     println!(
         "Paste the Last.fm API secret for key {}:",
         config.lastfm.api_key
@@ -169,12 +201,37 @@ fn save_lastfm_secret(config: &mut Config) -> Result<()> {
     Ok(())
 }
 
+fn require_lastfm_credentials(config: &Config) -> Result<()> {
+    if !config.lastfm.has_key() {
+        bail!(
+            "the Last.fm API key is missing.\n\
+             No key ships with patate-fip: run `patate-fip --set-lastfm-key`, \
+             or set LASTFM_API_KEY.\n\
+             See the Last.fm section of the README."
+        );
+    }
+    if !config.lastfm.has_secret() {
+        bail!(
+            "the Last.fm API secret is missing.\n\
+             Run `patate-fip --set-lastfm-secret` first, or set LASTFM_API_SECRET."
+        );
+    }
+    Ok(())
+}
+
 fn show_config(config: &Config) {
     println!("config: {}", Config::path().display());
     println!("volume: {}", config.volume);
     println!("scrobble_enabled: {}", config.scrobble_enabled);
     println!("last_station: {:?}", config.last_station);
-    println!("lastfm.api_key: {}", config.lastfm.api_key);
+    println!(
+        "lastfm.api_key: {}",
+        if config.lastfm.has_key() {
+            config.lastfm.api_key.as_str()
+        } else {
+            "(unset)"
+        }
+    );
     println!(
         "lastfm.api_secret: {}",
         if config.lastfm.api_secret.is_empty() {
@@ -195,13 +252,8 @@ fn show_config(config: &Config) {
 }
 
 fn check_lastfm(config: &Config) -> Result<()> {
+    require_lastfm_credentials(config)?;
     let client = LastFm::new(config.lastfm.clone());
-    if !client.has_credentials() {
-        bail!(
-            "the Last.fm API secret is missing.\n\
-             Run `patate-fip --set-lastfm-secret` first, or set LASTFM_API_SECRET."
-        );
-    }
     let token = client
         .request_token()
         .context("requesting a Last.fm token")?;
@@ -239,13 +291,8 @@ fn run_probe(key: &str) -> Result<()> {
 }
 
 fn run_auth(config: &mut Config) -> Result<()> {
+    require_lastfm_credentials(config)?;
     let client = LastFm::new(config.lastfm.clone());
-    if !client.has_credentials() {
-        bail!(
-            "the Last.fm API secret is missing.\n\
-             Run `patate-fip --set-lastfm-secret` first, or set LASTFM_API_SECRET."
-        );
-    }
 
     let token = client
         .request_token()

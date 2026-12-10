@@ -135,7 +135,7 @@ impl LastFm {
     ) -> Result<Value> {
         if !self.has_credentials() {
             return Err(anyhow!(
-                "Last.fm API secret is missing (set lastfm.api_secret in the config or LASTFM_API_SECRET)"
+                "Last.fm API key or secret is missing (set lastfm.api_key and lastfm.api_secret in the config, or LASTFM_API_KEY and LASTFM_API_SECRET)"
             ));
         }
 

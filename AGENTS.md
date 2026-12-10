@@ -71,13 +71,19 @@ Threading model:
 
 ## Last.fm
 
-- API key is the public app key; **the shared secret is required for every
-  write call** (`track.scrobble`, `track.updateNowPlaying`, `auth.getSession`).
-- Read `lastfm.api_secret` from config or `LASTFM_API_SECRET`. Never commit a
-  secret into the repository, and never hardcode one in source.
-- The secret is stored via `patate-fip --set-lastfm-secret` in
-  `%APPDATA%\patate-fip\config.json` (or the platform equivalent), outside the
-  git working tree. `config.json` is gitignored.
+- **No API key or secret is shipped in the source.** Since 1 December 2026 a
+  Last.fm key only works for the account that owns it, so every user supplies
+  their own key and secret. Never hardcode either in the repository.
+- Both are read from the config file (`lastfm.api_key`, `lastfm.api_secret`) or
+  the environment (`LASTFM_API_KEY`, `LASTFM_API_SECRET`), and both are required:
+  **the shared secret signs every write call** (`track.scrobble`,
+  `track.updateNowPlaying`, `auth.getSession`).
+- They are stored via `patate-fip --set-lastfm-key` and
+  `patate-fip --set-lastfm-secret` in `%APPDATA%\patate-fip\config.json` (or the
+  platform equivalent), outside the git working tree. `config.json` is
+  gitignored.
+- Missing credentials must degrade gracefully: the player still starts and
+  reports which of the two is missing instead of failing.
 - `--check-lastfm` validates the key + secret signature by requesting a token;
   it does not modify the account.
 - Sign-in and sign-out are available inside the TUI (`a`): the background
