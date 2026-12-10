@@ -468,14 +468,14 @@ fn nonce() -> String {
 }
 
 #[cfg(windows)]
-fn socket_paths() -> Vec<std::path::PathBuf> {
+fn socket_candidates() -> Vec<std::path::PathBuf> {
     (0..10)
         .map(|index| std::path::PathBuf::from(format!(r"\\.\pipe\discord-ipc-{index}")))
         .collect()
 }
 
 #[cfg(unix)]
-fn socket_paths() -> Vec<std::path::PathBuf> {
+fn socket_candidates() -> Vec<std::path::PathBuf> {
     // Discord runs natively, in Flatpak, in Snap, or as a community client such
     // as Vesktop; each puts `discord-ipc-N` in a different runtime directory.
     const SUBPATHS: [&str; 8] = [
@@ -502,15 +502,21 @@ fn socket_paths() -> Vec<std::path::PathBuf> {
         for index in 0..10 {
             let name = format!("discord-ipc-{index}");
             for subpath in SUBPATHS {
-                let path = base.join(subpath).join(&name);
-                if path.exists() {
-                    paths.push(path);
-                }
+                paths.push(base.join(subpath).join(&name));
             }
         }
     }
     paths.dedup();
     paths
+}
+
+/// Candidates that currently exist. The socket may appear after startup, so
+/// `Conn::open` is retried and this is recomputed each time.
+fn socket_paths() -> Vec<std::path::PathBuf> {
+    socket_candidates()
+        .into_iter()
+        .filter(|path| path.exists())
+        .collect()
 }
 
 /// Discord rejects over-long fields; count characters, not bytes.
@@ -624,8 +630,17 @@ mod tests {
     }
 
     #[test]
-    fn socket_candidates_exist() {
-        assert!(!socket_paths().is_empty());
+    fn socket_candidates_are_named_like_discord_ipc() {
+        let candidates = socket_candidates();
+        assert!(candidates.len() >= 10);
+        for path in candidates {
+            let name = path.file_name().expect("candidate has a file name");
+            assert!(
+                name.to_string_lossy().starts_with("discord-ipc-"),
+                "unexpected candidate: {}",
+                path.display()
+            );
+        }
     }
 
     #[test]
