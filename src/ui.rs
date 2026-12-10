@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use ratatui::Frame;
+use ratatui::buffer::CellDiffOption;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -332,6 +333,25 @@ fn draw_recent(frame: &mut Frame, recent: &VecDeque<String>, area: Rect) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines).block(block), area);
+    // The renderer only writes the cells whose content differs from the last
+    // frame, so a character the console kept in a cell this panel leaves blank
+    // — the leftovers of an earlier session or of a child process, a console
+    // that reflowed its buffer — would sit in the middle of the list forever.
+    // The panel is cheap to repaint, so it asks for every one of its cells.
+    force_repaint(frame, area);
+}
+
+/// Marks every cell of `area` as always changed, so the frame diff writes it
+/// even when the panel itself did not change.
+fn force_repaint(frame: &mut Frame, area: Rect) {
+    let buffer = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if let Some(cell) = buffer.cell_mut((x, y)) {
+                cell.set_diff_option(CellDiffOption::AlwaysUpdate);
+            }
+        }
+    }
 }
 
 /// Footer hints, widest first. A single full hint is 127 cells, wider than most
@@ -722,42 +742,32 @@ mod tests {
         );
         assert!(rows[9].starts_with('\u{2514}'));
     }
-
     #[test]
-    fn probe_resize_scratch() {
-        let long: VecDeque<String> = [
-            "On air: The Very Long Artist Name \u{2014} Some Extremely Long Track Title (Original Mix) [Remastered]",
-            "On air: Another Long Artist \u{2014} Another Long Title That Goes On And On (Extended Version)",
-            "On air: Third Artist \u{2014} A Title Long Enough To Be Cut Somewhere Near The Edge (Dub)",
-            "On air: Fourth Artist \u{2014} Yet Another Long Title That Runs Past The Panel Edge (Remix)",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        let short: VecDeque<String> = [
-            "On air: Babak \u{2014} Mon Repos",
-            "On air: Patrizia Zanetti \u{2014} Scarpe Da Tennis",
-            "On air: Ray Mang \u{2014} Lock & Pop (Disco Deviance)",
-            "On air: Al Green \u{2014} L-O-V-E",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    fn session_panel_paints_over_what_the_console_kept() {
+        use ratatui::backend::Backend;
 
+        let recent: VecDeque<String> = ["On air: Babak \u{2014} Mon Repos".to_string()].into();
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(98, 8)).unwrap();
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 6)).unwrap();
         terminal
-            .draw(|frame| draw_recent(frame, &long, frame.area()))
-            .unwrap();
-        terminal.backend_mut().resize(120, 8);
-        terminal
-            .draw(|frame| draw_recent(frame, &short, frame.area()))
+            .draw(|frame| draw_recent(frame, &recent, frame.area()))
             .unwrap();
 
-        let buffer = terminal.backend().buffer();
-        for row in buffer.content().chunks(120) {
-            let s: String = row.iter().map(|cell| cell.symbol()).collect();
-            println!("|{s}|");
-        }
+        // Stand in for a character the console kept in a cell the panel leaves
+        // blank (a previous session, a child process, a reflowed buffer): the
+        // panel's own content does not change, so only a forced repaint can
+        // clear it.
+        let mut stray = ratatui::buffer::Cell::default();
+        stray.set_symbol(")");
+        terminal
+            .backend_mut()
+            .draw(std::iter::once((30u16, 1u16, &stray)))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(30, 1)].symbol(), ")");
+
+        terminal
+            .draw(|frame| draw_recent(frame, &recent, frame.area()))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(30, 1)].symbol(), " ");
     }
 }
