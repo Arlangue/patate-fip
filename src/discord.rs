@@ -53,6 +53,8 @@ pub struct Presence {
     pub details: String,
     pub state: String,
     pub large_image: Option<String>,
+    /// Cover caption and hover text. Discord prints it as a line under `state`
+    /// as well as on hover, so it must never repeat what `state` already says.
     pub large_text: Option<String>,
     /// Unix seconds. Discord activity timestamps are milliseconds.
     pub started_at: Option<i64>,
