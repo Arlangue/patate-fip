@@ -1,0 +1,170 @@
+# patate-fip
+
+A terminal radio player for **La Patate Douce** and every **FIP** webradio, with
+live track information and **Last.fm** scrobbling.
+
+```
+┌ Stations ────────────────────┐┌ Now playing ───────────────────────────────┐
+│ La Patate Douce              ││ FIP  La radio la plus éclectique du monde  │
+│  ▸ La Patate Douce           ││                                             │
+│ FIP                          ││ Tonight you might                           │
+│  ▶ FIP                       ││ Synthia                                     │
+│    FIP Rock                  ││                                             │
+│    FIP Jazz                  ││ On air ██████████████░░░░░░░  02:14 / 03:43 │
+│    FIP Groove                ││ Audio playing   Volume ████████░░ 80%       │
+│    …                         ││ Last.fm alice · scrobbling on · 3 this session│
+└──────────────────────────────┘└─────────────────────────────────────────────┘
+ ↑↓ select · enter play · space pause · x stop · +/- vol · m mute · s scrobble · ? help · q quit
+```
+
+## Features
+
+- All 13 FIP stations (FIP, Rock, Jazz, Groove, Monde, Nouveautés, Reggae,
+  Electro, Metal, Pop, Hip-Hop, Sacré français, Cultes) plus La Patate Douce.
+- Now playing: title, artist, album, cover URL, track length and live progress.
+- Automatic reconnection at the live edge after a network drop or a pause.
+- Last.fm "now playing" updates and scrobbles following Last.fm's radio rules
+  (track ≥ 30 s, listened for at least half its length or 4 minutes).
+- Config stored outside the repository; secrets never end up in git.
+
+## Requirements
+
+- Rust 1.85 or newer (edition 2024).
+- A working audio output.
+- Linux only: ALSA and OpenSSL development headers, for example
+  `sudo apt install libasound2-dev libssl-dev pkg-config`.
+
+## Build
+
+```sh
+cargo build --release
+./target/release/patate-fip
+```
+
+## Usage
+
+```sh
+patate-fip                     # open the player
+patate-fip --station fip-jazz  # start on a given station
+patate-fip --list              # list station keys
+patate-fip --now fip           # print what is on air and exit
+patate-fip --no-scrobble       # disable scrobbling for this run
+patate-fip --probe fip         # decode 4 s and test the audio device
+```
+
+Keys: `↑`/`↓` (or `k`/`j`) select, `Enter` play, `Space` pause/resume, `x` stop,
+`+`/`-` volume, `m` mute, `s` toggle scrobbling, `r` refresh track info,
+`w` open the station website, `?` help, `q` quit.
+
+## Stations
+
+| Key | Station |
+| --- | --- |
+| `patate` | La Patate Douce — disco, funk, afro-soul & house |
+| `fip` | FIP |
+| `fip-rock` | FIP Rock |
+| `fip-jazz` | FIP Jazz |
+| `fip-groove` | FIP Groove |
+| `fip-monde` | FIP Monde |
+| `fip-nouveautes` | FIP Nouveautés |
+| `fip-reggae` | FIP Reggae |
+| `fip-electro` | FIP Electro |
+| `fip-metal` | FIP Metal |
+| `fip-pop` | FIP Pop |
+| `fip-hiphop` | FIP Hip-Hop |
+| `fip-sacre` | FIP Sacré français |
+| `fip-cultes` | FIP Cultes |
+
+## Last.fm
+
+Scrobbling needs two things: the API **key** (already built in) and the API
+**secret**, which is not shipped in the source. Store the secret once:
+
+```sh
+patate-fip --set-lastfm-secret
+# paste the secret, press Enter
+```
+
+Then authorise the player:
+
+```sh
+patate-fip --auth
+```
+
+This opens the Last.fm authorisation page with a request token. Approve the
+application, come back to the terminal and press Enter. The session key is saved
+in the config file.
+
+Useful diagnostics:
+
+```sh
+patate-fip --check-lastfm   # checks key + secret + signature, changes nothing
+patate-fip --show-config    # prints the config path and redacted settings
+```
+
+Environment variables override the config file:
+
+- `LASTFM_API_KEY`
+- `LASTFM_API_SECRET`
+- `LASTFM_SESSION_KEY`
+
+Config location:
+
+- Windows: `%APPDATA%\patate-fip\config.json`
+- macOS: `~/Library/Application Support/patate-fip/config.json`
+- Linux: `~/.config/patate-fip/config.json`
+
+On Unix the file is written with mode `0600`.
+
+### Scrobble policy
+
+A track is scrobbled once per airing when it is at least 30 seconds long and has
+been heard for `min(duration / 2, 240 s)` while playing. Pausing stops the
+counter. Tracks shorter than 30 seconds, adverts, jingles and station
+announcements are never scrobbled.
+
+## How it works
+
+- **La Patate Douce** is hosted by RadioKing. The website embeds a cross-origin
+  player, so the player uses RadioKing's public widget API:
+  `api.radioking.io/widget/radio/radio-jockey/track/current`. The station slug is
+  `radio-jockey`. Forced titles and station-name metadata are filtered.
+- **FIP** metadata comes from Radio France's own player API:
+  `api.radiofrance.fr/livemeta/live/<id>/webrf_webradio_player`. Placeholders
+  such as "Le direct" (null `songUuid`) are treated as "no track on air".
+- **Streams**: FIP uses the MP3 Icecast mounts on `icecast.radiofrance.fr` with
+  the `?id=radiofrance` parameter, which avoids the pre-roll advert. La Patate
+  Douce uses the 192 kbit/s RadioKing stream. All streams are MP3, decoded by
+  rodio/symphonia; no external player is required.
+- **Audio pipeline**: a bounded in-memory buffer (512 KiB) is filled by a
+  network thread, so playback survives jitter and memory stays bounded. Audio
+  is decoded and played by rodio through the OS output device.
+
+## Project layout
+
+```
+src/
+  main.rs        CLI, auth flow, diagnostics
+  app.rs         TUI state machine and scrobble policy
+  ui.rs          ratatui rendering
+  stations.rs    station catalogue and stream URLs
+  metadata.rs    RadioKing / Radio France now-playing clients
+  audio.rs       buffered HTTP -> MP3 decoder -> rodio
+  lastfm.rs      signed Last.fm API client and background worker
+  config.rs      JSON config, env overrides, permissions
+```
+
+## Troubleshooting
+
+- **"API secret missing"** — run `patate-fip --set-lastfm-secret` or export
+  `LASTFM_API_SECRET`.
+- **No track info** — the station may be between songs or broadcasting a live
+  show. The player retries every 8 seconds; `r` forces a refresh.
+- **Audio errors** — run `patate-fip --probe fip` to check the output device and
+  the stream decoding path.
+- **Behind live after a long pause** — this is deliberate: pausing closes the
+  connection and resuming reconnects to the live edge.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
