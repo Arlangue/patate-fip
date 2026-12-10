@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Gauge, Paragraph, Wrap};
 
-use crate::app::{App, Playback};
+use crate::app::{AccountDialog, App, Playback};
 use crate::stations::{STATIONS, grouped};
 
 const ACCENT: Color = Color::Rgb(255, 173, 87);
@@ -30,6 +30,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     if app.show_help {
         draw_help(frame, area);
+    }
+
+    if app.account != AccountDialog::Closed {
+        draw_account(frame, app, area);
     }
 }
 
@@ -190,7 +194,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     } else if !app.lastfm_authenticated {
         Line::from(vec![
             Span::styled("Last.fm  ", Style::new().fg(DIM)),
-            Span::styled("not logged in (patate-fip --auth)", Style::new().fg(ACCENT)),
+            Span::styled("not signed in (a to sign in)", Style::new().fg(ACCENT)),
         ])
     } else if !app.scrobble_enabled {
         Line::from(vec![
@@ -240,15 +244,6 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
 
 fn draw_recent(frame: &mut Frame, app: &App, area: Rect) {
     let mut lines: Vec<Line> = Vec::new();
-    if let Some(cover) = app.track.as_ref().and_then(|track| track.cover.as_deref()) {
-        lines.push(Line::from(vec![
-            Span::styled("cover  ", Style::new().fg(DIM)),
-            Span::styled(
-                truncate(cover, area.width.saturating_sub(10) as usize),
-                Style::new().fg(DIM),
-            ),
-        ]));
-    }
     for item in &app.recent {
         lines.push(Line::from(Span::styled(
             truncate(item, area.width.saturating_sub(2) as usize),
@@ -266,7 +261,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let hint = if app.show_help {
         " esc close help "
     } else {
-        " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} x stop \u{00b7} +/- vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} r refresh \u{00b7} w site \u{00b7} ? help \u{00b7} q quit "
+        " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} x stop \u{00b7} +/- vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} r refresh \u{00b7} w site \u{00b7} ? help \u{00b7} q quit "
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(hint, Style::new().fg(DIM))))
@@ -296,7 +291,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         ("s", "toggle Last.fm scrobbling"),
         ("r", "refresh track information"),
         ("w", "open the station website"),
-        ("a", "how to log in to Last.fm"),
+        ("a", "Last.fm account: sign in or out"),
         ("q / esc", "quit"),
     ];
     let mut lines = Vec::new();
@@ -308,7 +303,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
     }
     lines.push(Line::default());
     lines.push(Line::from(Span::styled(
-        " Last.fm login: run `patate-fip --auth` from a shell.",
+        " Press a, then enter, to sign in to Last.fm in the player.",
         Style::new().fg(DIM),
     )));
 
@@ -316,6 +311,145 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         .title(Span::styled(" Keys ", Style::new().fg(ACCENT).bold()))
         .border_style(Style::new().fg(ACCENT));
     frame.render_widget(Paragraph::new(lines).block(block), popup);
+}
+
+fn draw_account(frame: &mut Frame, app: &App, area: Rect) {
+    let width = area.width.saturating_sub(8).min(62);
+    let inner = width.saturating_sub(4) as usize;
+
+    let mut lines: Vec<Line> = Vec::new();
+    match app.account {
+        AccountDialog::Menu if !app.lastfm_ready => {
+            lines.push(Line::from(Span::styled(
+                "The Last.fm API secret is missing.",
+                Style::new().fg(BAD),
+            )));
+            lines.push(Line::default());
+            lines.push(Line::from(Span::styled(
+                "Store it with `patate-fip --set-lastfm-secret`, or set",
+                Style::new().fg(Color::Gray),
+            )));
+            lines.push(Line::from(Span::styled(
+                "LASTFM_API_SECRET, for this API key:",
+                Style::new().fg(Color::Gray),
+            )));
+            lines.push(Line::from(Span::styled(
+                truncate(&app.config.lastfm.api_key, inner),
+                Style::new().fg(DIM),
+            )));
+        }
+        AccountDialog::Menu if app.lastfm_authenticated => {
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "Signed in as {}",
+                    app.lastfm_user.as_deref().unwrap_or("(unknown user)")
+                ),
+                Style::new().fg(GOOD).bold(),
+            )));
+            lines.push(Line::default());
+            lines.push(Line::from(vec![
+                Span::styled(" enter  ", Style::new().fg(ACCENT)),
+                Span::styled("sign out", Style::new().fg(Color::Gray)),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled(" esc    ", Style::new().fg(ACCENT)),
+                Span::styled("close", Style::new().fg(Color::Gray)),
+            ]));
+            lines.push(Line::default());
+            lines.push(Line::from(Span::styled(
+                "Signing out removes the saved session key.",
+                Style::new().fg(DIM),
+            )));
+        }
+        AccountDialog::Menu => {
+            lines.push(Line::from(Span::styled(
+                "Not signed in to Last.fm.",
+                Style::new().fg(Color::Gray),
+            )));
+            lines.push(Line::default());
+            lines.push(Line::from(vec![
+                Span::styled(" enter  ", Style::new().fg(ACCENT)),
+                Span::styled("sign in (opens your browser)", Style::new().fg(Color::Gray)),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled(" esc    ", Style::new().fg(ACCENT)),
+                Span::styled("close", Style::new().fg(Color::Gray)),
+            ]));
+            lines.push(Line::default());
+            lines.push(Line::from(Span::styled(
+                "Your listening is sent to Last.fm.",
+                Style::new().fg(DIM),
+            )));
+        }
+        AccountDialog::Requesting => {
+            lines.push(Line::from(Span::styled(
+                "Asking Last.fm for an authorisation token…",
+                Style::new().fg(Color::Gray),
+            )));
+            lines.push(Line::default());
+            lines.push(Line::from(vec![
+                Span::styled(" esc    ", Style::new().fg(ACCENT)),
+                Span::styled("cancel", Style::new().fg(Color::Gray)),
+            ]));
+        }
+        AccountDialog::Finishing => {
+            lines.push(Line::from(Span::styled(
+                "Exchanging the token for a session…",
+                Style::new().fg(Color::Gray),
+            )));
+        }
+        AccountDialog::AwaitingApproval => {
+            lines.push(Line::from(Span::styled(
+                "Authorise this player in your browser,",
+                Style::new().fg(Color::Gray),
+            )));
+            lines.push(Line::from(Span::styled(
+                "then press enter here.",
+                Style::new().fg(Color::Gray),
+            )));
+            if let Some(url) = app.auth_url.as_deref() {
+                lines.push(Line::default());
+                lines.push(Line::from(Span::styled(
+                    "If the browser did not open:",
+                    Style::new().fg(DIM),
+                )));
+                lines.push(Line::from(Span::styled(
+                    truncate(url, inner),
+                    Style::new().fg(DIM),
+                )));
+            }
+            lines.push(Line::default());
+            lines.push(Line::from(vec![
+                Span::styled(" enter  ", Style::new().fg(ACCENT)),
+                Span::styled("finish signing in", Style::new().fg(Color::Gray)),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled(" esc    ", Style::new().fg(ACCENT)),
+                Span::styled("cancel", Style::new().fg(Color::Gray)),
+            ]));
+        }
+        AccountDialog::Closed => {}
+    }
+
+    let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let popup = Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
+    };
+    frame.render_widget(Clear, popup);
+
+    let block = Block::bordered()
+        .title(Span::styled(
+            " Last.fm account ",
+            Style::new().fg(ACCENT).bold(),
+        ))
+        .border_style(Style::new().fg(ACCENT));
+    frame.render_widget(
+        Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
+        popup,
+    );
 }
 
 fn clock(seconds: u64) -> String {

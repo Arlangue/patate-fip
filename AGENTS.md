@@ -80,6 +80,10 @@ Threading model:
   git working tree. `config.json` is gitignored.
 - `--check-lastfm` validates the key + secret signature by requesting a token;
   it does not modify the account.
+- Sign-in and sign-out are available inside the TUI (`a`): the background
+  worker requests the token, the UI opens the auth URL, and `Enter` exchanges it
+  for a session key (or clears it on sign-out). `--auth` keeps working for the
+  shell. Only the worker performs these calls; the UI loop must never block.
 - Signature: sort parameters by key, concatenate `key + value`, append the
   secret, take the MD5 hex digest. `format` is *not* signed.
 - The scrobble policy: track must be at least 30 seconds long and must have

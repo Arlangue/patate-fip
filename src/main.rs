@@ -207,7 +207,7 @@ fn check_lastfm(config: &Config) -> Result<()> {
         .context("requesting a Last.fm token")?;
     let shown: String = token.chars().take(8).collect();
     println!("Last.fm signature accepted (request token {shown}…).");
-    println!("No account was modified. Use --auth to authorise this player.");
+    println!("No account was modified. Use --auth (or press `a` in the player) to authorise it.");
     Ok(())
 }
 

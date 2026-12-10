@@ -14,7 +14,16 @@ use crate::metadata::{self, MetaCmd, MetaEvent, Track};
 use crate::stations::{self, STATIONS};
 use crate::ui;
 
-const TICK: Duration = Duration::from_millis(120);
+/// The on-air clock is displayed in whole seconds, so redrawing once per second
+/// is all the display can show. Everything else redraws on change only.
+const CLOCK_REFRESH: Duration = Duration::from_secs(1);
+/// Upper bound on how long the loop sleeps: worker threads push their events
+/// into channels, which cannot wake up `event::poll`.
+const EVENT_POLL: Duration = Duration::from_millis(200);
+/// Volume and station changes are written a moment after the last keystroke, so
+/// holding a key does not rewrite the file on every repeat. Deferring the write
+/// also means an abrupt exit loses at most the last second of changes.
+const CONFIG_SAVE_DELAY: Duration = Duration::from_millis(800);
 const MAX_RECENT: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +33,20 @@ pub enum Playback {
     Paused,
     Reconnecting,
     Failed,
+}
+
+/// State of the Last.fm account popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountDialog {
+    Closed,
+    /// Showing the current account and the sign-in/sign-out action.
+    Menu,
+    /// Token requested, waiting for Last.fm to answer.
+    Requesting,
+    /// Browser opened; the user must approve, then confirm here.
+    AwaitingApproval,
+    /// Token sent; the session exchange is in flight and cannot be cancelled.
+    Finishing,
 }
 
 pub struct App {
@@ -43,10 +66,14 @@ pub struct App {
     pub message: String,
     pub show_help: bool,
     pub scrobbled_count: u32,
+    pub account: AccountDialog,
+    pub auth_url: Option<String>,
 
     should_quit: bool,
     last_tick: Instant,
     last_volume: f32,
+    /// When to write pending preference changes to disk, if any.
+    config_save_at: Option<Instant>,
     scrobbled: HashSet<String>,
     audio_tx: std::sync::mpsc::Sender<AudioCmd>,
     audio_rx: std::sync::mpsc::Receiver<AudioEvent>,
@@ -84,7 +111,7 @@ impl App {
         let message = if !lastfm_ready {
             "Last.fm secret missing: set LASTFM_API_SECRET or lastfm.api_secret".to_string()
         } else if !lastfm_authenticated {
-            "Last.fm: run `patate-fip --auth` to log in".to_string()
+            "Last.fm: press `a` to sign in".to_string()
         } else {
             "Ready".to_string()
         };
@@ -107,8 +134,11 @@ impl App {
             message,
             show_help: false,
             scrobbled_count: 0,
+            account: AccountDialog::Closed,
+            auth_url: None,
             should_quit: false,
             last_tick: Instant::now(),
+            config_save_at: None,
             scrobbled: HashSet::new(),
             audio_tx,
             audio_rx,
@@ -120,28 +150,66 @@ impl App {
     }
 
     pub fn run(mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<()> {
-        while !self.should_quit {
-            terminal.draw(|frame| ui::draw(frame, &self))?;
+        // Drawing on every tick costs a visible slice of a core, and a terminal
+        // frame is far more expensive than the state update. Only redraw when
+        // something changed, plus once per second while a clock is on screen.
+        let mut dirty = true;
+        let mut clock_at = Instant::now();
 
-            if event::poll(TICK)? {
+        while !self.should_quit {
+            if dirty {
+                terminal.draw(|frame| ui::draw(frame, &self))?;
+                dirty = false;
+                clock_at = Instant::now() + CLOCK_REFRESH;
+            }
+
+            let wait = if self.clock_visible() {
+                clock_at.saturating_duration_since(Instant::now())
+            } else {
+                EVENT_POLL
+            };
+            if event::poll(wait.min(EVENT_POLL))? {
                 match event::read()? {
-                    Event::Key(key) if key.kind == KeyEventKind::Press => self.on_key(key),
-                    Event::Resize(_, _) => {}
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        self.on_key(key);
+                        dirty = true;
+                    }
+                    Event::Resize(_, _) => dirty = true,
                     _ => {}
                 }
             }
 
-            self.drain_events();
+            dirty |= self.drain_events();
             self.tick();
+            if self.clock_visible() && Instant::now() >= clock_at {
+                dirty = true;
+            }
         }
 
         self.shutdown();
         Ok(())
     }
 
+    /// Whether the UI is showing a clock that advances on its own. Nothing else
+    /// depends on the wall clock, so a stopped player can stay quiet.
+    fn clock_visible(&self) -> bool {
+        self.playing.is_some() || self.track.is_some()
+    }
+
     fn on_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.should_quit = true;
+            return;
+        }
+
+        // The account popup owns the keyboard while it is open.
+        if self.account != AccountDialog::Closed {
+            match key.code {
+                // An exchange already sent to Last.fm cannot be cancelled.
+                KeyCode::Esc if self.account != AccountDialog::Finishing => self.close_account(),
+                KeyCode::Enter => self.account_action(),
+                _ => {}
+            }
             return;
         }
 
@@ -165,14 +233,56 @@ impl App {
             KeyCode::Char('m') => self.toggle_mute(),
             KeyCode::Char('s') => self.toggle_scrobbling(),
             KeyCode::Char('r') => self.refresh_metadata(),
-            KeyCode::Char('a') => {
-                self.set_message(
-                    "Run `patate-fip --auth` in another terminal, then restart the player"
-                        .to_string(),
-                );
-            }
+            KeyCode::Char('a') => self.open_account(),
             KeyCode::Char('w') => self.open_website(),
             _ => {}
+        }
+    }
+
+    fn open_account(&mut self) {
+        self.show_help = false;
+        self.account = AccountDialog::Menu;
+    }
+
+    fn close_account(&mut self) {
+        if matches!(
+            self.account,
+            AccountDialog::Requesting | AccountDialog::AwaitingApproval
+        ) {
+            let _ = self.scrobble_tx.send(ScrobbleCmd::CancelSignIn);
+        }
+        self.account = AccountDialog::Closed;
+        self.auth_url = None;
+    }
+
+    /// Enter in the account popup: sign in when signed out, sign out when
+    /// signed in, finish the handshake while waiting for approval.
+    fn account_action(&mut self) {
+        if !self.lastfm_ready {
+            self.account = AccountDialog::Menu;
+            self.set_message(
+                "Last.fm API secret missing: set LASTFM_API_SECRET or lastfm.api_secret"
+                    .to_string(),
+            );
+            return;
+        }
+
+        match self.account {
+            AccountDialog::Menu if self.lastfm_authenticated => {
+                self.close_account();
+                let _ = self.scrobble_tx.send(ScrobbleCmd::SignOut);
+            }
+            AccountDialog::Menu => {
+                self.account = AccountDialog::Requesting;
+                self.set_message("Requesting a Last.fm authorisation token…".to_string());
+                let _ = self.scrobble_tx.send(ScrobbleCmd::BeginSignIn);
+            }
+            AccountDialog::AwaitingApproval => {
+                self.account = AccountDialog::Finishing;
+                self.set_message("Finishing Last.fm sign-in…".to_string());
+                let _ = self.scrobble_tx.send(ScrobbleCmd::CompleteSignIn);
+            }
+            AccountDialog::Requesting | AccountDialog::Finishing | AccountDialog::Closed => {}
         }
     }
 
@@ -211,6 +321,8 @@ impl App {
             station: station.name.to_string(),
         });
         let _ = self.meta_tx.send(MetaCmd::Watch(self.selected));
+        self.config.last_station = Some(station.key.to_string());
+        self.schedule_config_save();
         self.set_message(format!("Tuning in to {}…", station.name));
     }
 
@@ -251,6 +363,7 @@ impl App {
         }
         let _ = self.audio_tx.send(AudioCmd::SetVolume(self.volume));
         self.set_message(format!("Volume {:.0}%", self.volume * 100.0));
+        self.schedule_config_save();
     }
 
     fn toggle_mute(&mut self) {
@@ -269,9 +382,24 @@ impl App {
         self.config.scrobble_enabled = self.scrobble_enabled;
         let state = if self.scrobble_enabled { "on" } else { "off" };
         self.set_message(format!("Last.fm scrobbling {state}"));
+        self.schedule_config_save();
         if self.scrobble_enabled {
             self.announce_current();
         }
+    }
+
+    /// Marks the user preferences as changed and defers the write, so a burst of
+    /// key repeats (volume) costs one file write instead of dozens.
+    fn schedule_config_save(&mut self) {
+        // A muted player stores the volume to come back to, so the next start
+        // is not silent.
+        self.config.volume = if self.volume > 0.0 {
+            self.volume
+        } else {
+            self.last_volume
+        };
+        self.config.scrobble_enabled = self.scrobble_enabled;
+        self.config_save_at = Some(Instant::now() + CONFIG_SAVE_DELAY);
     }
 
     fn refresh_metadata(&mut self) {
@@ -292,6 +420,11 @@ impl App {
         let now = Instant::now();
         let delta = now.saturating_duration_since(self.last_tick);
         self.last_tick = now;
+
+        if self.config_save_at.is_some_and(|at| now >= at) {
+            self.config_save_at = None;
+            self.persist_config();
+        }
 
         if self.playback == Playback::Playing && self.on_air && self.track.is_some() {
             self.heard += delta;
@@ -348,8 +481,13 @@ impl App {
         }
     }
 
-    fn drain_events(&mut self) {
+    /// Drains the worker channels. Returns whether anything arrived, which is
+    /// also what decides whether the UI needs a redraw.
+    fn drain_events(&mut self) -> bool {
+        let mut dirty = false;
+
         while let Ok(event) = self.audio_rx.try_recv() {
+            dirty = true;
             match event {
                 AudioEvent::Ready => {}
                 AudioEvent::Started { station } => {
@@ -375,6 +513,7 @@ impl App {
         }
 
         while let Ok(event) = self.meta_rx.try_recv() {
+            dirty = true;
             match event {
                 MetaEvent::Track(track) => self.on_track(track),
                 MetaEvent::NoTrack(_reason) => {
@@ -384,13 +523,82 @@ impl App {
         }
 
         while let Ok(event) = self.scrobble_rx.try_recv() {
+            dirty = true;
             match event {
                 ScrobbleEvent::Scrobbled { artist, title } => {
                     self.scrobbled_count += 1;
                     self.set_message(format!("Scrobbled {artist} — {title}"));
                 }
                 ScrobbleEvent::Error(err) => self.set_message(err),
+                ScrobbleEvent::SignInUrl(url) => {
+                    // A late answer to a cancelled request must not reopen the popup.
+                    if self.account != AccountDialog::Requesting {
+                        continue;
+                    }
+                    self.account = AccountDialog::AwaitingApproval;
+                    self.auth_url = Some(url.clone());
+                    match open_url(&url) {
+                        Ok(()) => self.set_message(
+                            "Approve the player in your browser, then press enter".to_string(),
+                        ),
+                        Err(err) => {
+                            self.set_message(format!(
+                                "Open {url} to authorise Last.fm ({err}), then press enter"
+                            ));
+                        }
+                    }
+                }
+                ScrobbleEvent::SignedIn {
+                    username,
+                    session_key,
+                } => {
+                    self.config.lastfm.username = Some(username.clone());
+                    self.config.lastfm.session_key = Some(session_key);
+                    self.lastfm_authenticated = true;
+                    self.lastfm_user = Some(username.clone());
+                    self.scrobbled.clear();
+                    self.close_account();
+                    self.set_message(format!("Signed in to Last.fm as {username}"));
+                    self.persist_config();
+                    self.announce_current();
+                }
+                ScrobbleEvent::SignedOut => {
+                    self.config.lastfm.username = None;
+                    self.config.lastfm.session_key = None;
+                    self.lastfm_authenticated = false;
+                    self.lastfm_user = None;
+                    self.scrobbled.clear();
+                    self.close_account();
+                    self.set_message("Signed out of Last.fm".to_string());
+                    self.persist_config();
+                }
+                ScrobbleEvent::SignInFailed(err) => {
+                    if self.account == AccountDialog::Closed {
+                        continue;
+                    }
+                    if self.account == AccountDialog::Finishing {
+                        // The token is still valid, so let the user confirm again.
+                        self.account = AccountDialog::AwaitingApproval;
+                        self.set_message(format!(
+                            "Last.fm sign-in: {err} — approve it, then press enter"
+                        ));
+                        continue;
+                    }
+                    self.close_account();
+                    self.set_message(format!("Last.fm sign-in: {err}"));
+                }
             }
+        }
+
+        dirty
+    }
+
+    /// Save preference or credential changes. Failures stay in the status line
+    /// rather than interrupting playback.
+    fn persist_config(&mut self) {
+        if let Err(err) = self.config.save() {
+            let warning = format!("could not save the config: {err}");
+            self.set_message(format!("{} ({warning})", self.message));
         }
     }
 
@@ -402,7 +610,12 @@ impl App {
             self.heard = Duration::ZERO;
             self.on_air = true;
             let line = format!("On air: {} — {}", track.display_artist(), track.title);
-            self.push_recent(line.clone());
+            // The track is also shown before playback starts (while the cursor
+            // moves over the station list), so only log what is actually being
+            // listened to; otherwise the first track appears twice.
+            if self.playing.is_some() {
+                self.push_recent(line.clone());
+            }
             self.set_message(line);
             self.track = Some(track);
             self.announce_current();
@@ -418,6 +631,11 @@ impl App {
     }
 
     fn push_recent(&mut self, line: String) {
+        // Providers occasionally hand out a new airing id for the song that is
+        // already on air; that must not add a second identical line.
+        if self.recent.front() == Some(&line) {
+            return;
+        }
         self.recent.push_front(line);
         while self.recent.len() > MAX_RECENT {
             self.recent.pop_back();
@@ -425,8 +643,7 @@ impl App {
     }
 
     fn shutdown(&mut self) {
-        self.config.volume = self.volume;
-        self.config.scrobble_enabled = self.scrobble_enabled;
+        self.schedule_config_save();
         self.config.last_station = Some(
             STATIONS[self.playing.unwrap_or(self.selected)]
                 .key
@@ -505,10 +722,25 @@ fn effective_elapsed(
 }
 
 pub fn open_url(url: &str) -> std::io::Result<()> {
+    // A URL can contain `&`, which the shell would treat as a command
+    // separator. Refuse anything that could break out of the quotes instead of
+    // trying to escape it.
+    if url.contains('"') || url.chars().any(char::is_control) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the URL contains characters that cannot be passed to the browser",
+        ));
+    }
+
     #[cfg(target_os = "windows")]
     {
+        // `cmd /C start "" <url>` is the portable way to reach the default
+        // handler, but `cmd` needs the URL quoted: `Command::arg` escapes for
+        // `CommandLineToArgvW`, not for cmd.exe, so pass the quotes verbatim.
+        use std::os::windows::process::CommandExt;
         std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
+            .args(["/C", "start", ""])
+            .raw_arg(format!("\"{url}\""))
             .spawn()?;
     }
     #[cfg(target_os = "macos")]
@@ -548,6 +780,12 @@ mod tests {
             effective_elapsed(None, Some(200), Duration::from_secs(5), now),
             Duration::from_secs(5)
         );
+    }
+
+    #[test]
+    fn open_url_rejects_unescapable_urls() {
+        assert!(open_url("https://example.invalid/?a=1&b=2\"&calc").is_err());
+        assert!(open_url("https://example.invalid/\nwhoami").is_err());
     }
 
     #[test]

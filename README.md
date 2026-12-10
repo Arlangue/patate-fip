@@ -14,7 +14,7 @@ live track information and **Last.fm** scrobbling.
 │    FIP Groove                ││ Audio playing   Volume ████████░░ 80%       │
 │    …                         ││ Last.fm alice · scrobbling on · 3 this session│
 └──────────────────────────────┘└─────────────────────────────────────────────┘
- ↑↓ select · enter play · space pause · x stop · +/- vol · m mute · s scrobble · ? help · q quit
+ ↑↓ select · enter play · space pause · x stop · +/- vol · m mute · s scrobble · a account · ? help · q quit
 ```
 
 ## Features
@@ -25,6 +25,7 @@ live track information and **Last.fm** scrobbling.
 - Automatic reconnection at the live edge after a network drop or a pause.
 - Last.fm "now playing" updates and scrobbles following Last.fm's radio rules
   (track ≥ 30 s, listened for at least half its length or 4 minutes).
+- Sign in and out of Last.fm without leaving the player (`a`).
 - Config stored outside the repository; secrets never end up in git.
 
 ## Requirements
@@ -53,8 +54,9 @@ patate-fip --probe fip         # decode 4 s and test the audio device
 ```
 
 Keys: `↑`/`↓` (or `k`/`j`) select, `Enter` play, `Space` pause/resume, `x` stop,
-`+`/`-` volume, `m` mute, `s` toggle scrobbling, `r` refresh track info,
-`w` open the station website, `?` help, `q` quit.
+`+`/`-` volume, `m` mute, `s` toggle scrobbling, `a` Last.fm account (sign in
+or out), `r` refresh track info, `w` open the station website, `?` help,
+`q` quit.
 
 ## Stations
 
@@ -85,15 +87,18 @@ patate-fip --set-lastfm-secret
 # paste the secret, press Enter
 ```
 
-Then authorise the player:
+Then authorise the player, either from inside the player or from a shell:
 
-```sh
-patate-fip --auth
-```
+- In the player: press `a`, then `Enter`. The authorisation page opens in your
+  browser; approve the application and press `Enter` again. To sign out, press
+  `a` and confirm. Signing out deletes the saved session key.
+- From a shell: run `patate-fip --auth`. This opens the Last.fm authorisation
+  page with a request token. Approve the application, come back to the terminal
+  and press Enter. The session key is saved in the config file.
 
-This opens the Last.fm authorisation page with a request token. Approve the
-application, come back to the terminal and press Enter. The session key is saved
-in the config file.
+In-app sign-in and sign-out happen on the background Last.fm worker, so playback
+never stalls on the network. The config file is rewritten as soon as the session
+changes.
 
 Useful diagnostics:
 
@@ -107,6 +112,10 @@ Environment variables override the config file:
 - `LASTFM_API_KEY`
 - `LASTFM_API_SECRET`
 - `LASTFM_SESSION_KEY`
+
+Values from the environment take precedence over the config file, including
+over a sign-out done in the player: if `LASTFM_SESSION_KEY` is exported, the
+player is signed in again at the next start. Unset it to stay signed out.
 
 Config location:
 

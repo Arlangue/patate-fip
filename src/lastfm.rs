@@ -51,6 +51,18 @@ impl LastFm {
         self.config.is_authenticated()
     }
 
+    /// Remember a newly obtained session so later calls sign with it.
+    pub fn store_session(&mut self, username: &str, session_key: &str) {
+        self.config.username = Some(username.to_string());
+        self.config.session_key = Some(session_key.to_string());
+    }
+
+    /// Forget the session: subsequent calls are anonymous (and refused).
+    pub fn clear_session(&mut self) {
+        self.config.username = None;
+        self.config.session_key = None;
+    }
+
     /// Step 1 of desktop auth: ask Last.fm for a request token.
     pub fn request_token(&self) -> Result<String> {
         let response = self.call("auth.getToken", Vec::new(), false)?;
@@ -136,7 +148,7 @@ impl LastFm {
                 .session_key
                 .as_deref()
                 .filter(|key| !key.is_empty())
-                .ok_or_else(|| anyhow!("not logged in to Last.fm (run `patate-fip --auth`)"))?;
+                .ok_or_else(|| anyhow!("not logged in to Last.fm (press `a` in the player)"))?;
             params.insert("sk".into(), session.to_string());
         }
         for (key, value) in extra {
@@ -216,13 +228,33 @@ pub fn signature(api_secret: &str, params: &BTreeMap<String, String>) -> String 
 pub enum ScrobbleCmd {
     Configure(LastFmConfig),
     NowPlaying(Track),
-    Scrobble { track: Track, timestamp: i64 },
+    Scrobble {
+        track: Track,
+        timestamp: i64,
+    },
+    /// Ask Last.fm for a request token; the worker answers with `SignInUrl`.
+    BeginSignIn,
+    /// Exchange the pending token for a session key.
+    CompleteSignIn,
+    /// Drop a pending token that has not been exchanged yet.
+    CancelSignIn,
+    SignOut,
     Stop,
 }
 
 pub enum ScrobbleEvent {
-    Scrobbled { artist: String, title: String },
+    Scrobbled {
+        artist: String,
+        title: String,
+    },
     Error(String),
+    SignInUrl(String),
+    SignedIn {
+        username: String,
+        session_key: String,
+    },
+    SignedOut,
+    SignInFailed(String),
 }
 
 pub fn spawn_worker(events: Sender<ScrobbleEvent>) -> Sender<ScrobbleCmd> {
@@ -236,11 +268,71 @@ pub fn spawn_worker(events: Sender<ScrobbleEvent>) -> Sender<ScrobbleCmd> {
 
 fn worker(cmds: Receiver<ScrobbleCmd>, events: Sender<ScrobbleEvent>) {
     let mut client: Option<LastFm> = None;
+    let mut pending_token: Option<String> = None;
 
     while let Ok(cmd) = cmds.recv() {
         match cmd {
             ScrobbleCmd::Configure(config) => {
                 client = Some(LastFm::new(config));
+            }
+            ScrobbleCmd::BeginSignIn => {
+                let Some(client) = client.as_ref() else {
+                    let _ = events.send(ScrobbleEvent::SignInFailed(
+                        "Last.fm is not configured".into(),
+                    ));
+                    continue;
+                };
+                match client.request_token() {
+                    Ok(token) => {
+                        let url = client.auth_url(&token);
+                        pending_token = Some(token);
+                        let _ = events.send(ScrobbleEvent::SignInUrl(url));
+                    }
+                    Err(err) => {
+                        let _ = events.send(ScrobbleEvent::SignInFailed(format!("{err}")));
+                    }
+                }
+            }
+            ScrobbleCmd::CompleteSignIn => {
+                let Some(client) = client.as_mut() else {
+                    let _ = events.send(ScrobbleEvent::SignInFailed(
+                        "Last.fm is not configured".into(),
+                    ));
+                    continue;
+                };
+                let Some(token) = pending_token.clone() else {
+                    let _ = events.send(ScrobbleEvent::SignInFailed(
+                        "no sign-in is in progress".into(),
+                    ));
+                    continue;
+                };
+                match client.create_session(&token) {
+                    Ok((username, session_key)) => {
+                        pending_token = None;
+                        client.store_session(&username, &session_key);
+                        let _ = events.send(ScrobbleEvent::SignedIn {
+                            username,
+                            session_key,
+                        });
+                    }
+                    Err(err) => {
+                        // Keep the token: the usual cause is approving too late,
+                        // so the user can simply press enter again.
+                        let _ = events.send(ScrobbleEvent::SignInFailed(format!(
+                            "{err} (approve the request in your browser first)"
+                        )));
+                    }
+                }
+            }
+            ScrobbleCmd::CancelSignIn => {
+                pending_token = None;
+            }
+            ScrobbleCmd::SignOut => {
+                pending_token = None;
+                if let Some(client) = client.as_mut() {
+                    client.clear_session();
+                }
+                let _ = events.send(ScrobbleEvent::SignedOut);
             }
             ScrobbleCmd::NowPlaying(track) => {
                 if let Some(client) = client.as_ref()
