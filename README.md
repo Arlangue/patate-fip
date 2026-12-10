@@ -32,7 +32,7 @@ A 100×22 terminal, drawn with the same widgets the player uses:
 │   FIP Cultes                ││On air: Bibi Club — Le feu                                         │
 │                             │└───────────────────────────────────────────────────────────────────┘
 └─────────────────────────────┘└───────────────────────────────────────────────────────────────────┘
- ↑↓ select · enter play · space pause · +/- vol · m mute · s scrobble · a account · ? help · q quit 
+ ↑↓ select · enter play · space pause · +/- vol · m mute · s scrobble · a account · ? help 
 ```
 
 ## Features
@@ -160,7 +160,7 @@ patate-fip --set-discord-client-id # store your own Discord application id
 Keys: `↑`/`↓` (or `k`/`j`) select, `Enter` play, `Space` pause/resume, `x` stop,
 `+`/`-` (or `→`/`←`) volume, `m` mute, `s` toggle scrobbling, `d` toggle Discord
 Rich Presence, `a` Last.fm account (sign in or out), `r` refresh track info,
-`w` open the station website, `?` help, `q` quit.
+`w` open the station website, `?` help, `Esc` quit (or `Ctrl+C`).
 
 ## Stations
 

@@ -26,7 +26,11 @@ const EVENT_POLL: Duration = Duration::from_millis(200);
 /// holding a key does not rewrite the file on every repeat. Deferring the write
 /// also means an abrupt exit loses at most the last second of changes.
 const CONFIG_SAVE_DELAY: Duration = Duration::from_millis(800);
-const MAX_RECENT: usize = 4;
+/// How many airings the session panel remembers. The panel takes whatever
+/// height the window leaves it, so the list is kept far deeper than any
+/// terminal can display and the renderer clips the oldest lines: a small window
+/// then a larger one still shows the whole session instead of a fixed four.
+const MAX_RECENT: usize = 256;
 /// Fine enough to pick any whole percent, coarse enough that one keystroke is
 /// still a clear change.
 const VOLUME_STEP_PERCENT: i32 = 1;
@@ -270,7 +274,6 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Esc => {
                 if self.show_help {
                     self.show_help = false;

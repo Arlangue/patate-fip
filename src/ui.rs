@@ -1,5 +1,7 @@
 //! Rendering only. Nothing in this module performs I/O.
 
+use std::collections::VecDeque;
+
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -199,7 +201,7 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect) {
 
     draw_progress(frame, app, parts[1]);
     draw_status(frame, app, parts[2]);
-    draw_recent(frame, app, parts[3]);
+    draw_recent(frame, &app.recent, parts[3]);
 }
 
 fn draw_progress(frame: &mut Frame, app: &App, area: Rect) {
@@ -312,29 +314,34 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn draw_recent(frame: &mut Frame, app: &App, area: Rect) {
-    let mut lines: Vec<Line> = Vec::new();
-    for item in &app.recent {
-        lines.push(Line::from(Span::styled(
-            truncate(item, area.width.saturating_sub(2) as usize),
-            Style::new().fg(Color::Gray),
-        )));
-    }
-
+fn draw_recent(frame: &mut Frame, recent: &VecDeque<String>, area: Rect) {
     let block = Block::bordered()
         .title(Span::styled(" Session ", Style::new().fg(DIM)))
         .border_style(Style::new().fg(DIM));
+    // The list is pushed newest-first and kept far longer than a screen, so the
+    // panel fills every row it is given and drops only the oldest airings.
+    let visible = block.inner(area).height as usize;
+    let lines: Vec<Line> = recent
+        .iter()
+        .take(visible)
+        .map(|item| {
+            Line::from(Span::styled(
+                truncate(item, area.width.saturating_sub(2) as usize),
+                Style::new().fg(Color::Gray),
+            ))
+        })
+        .collect();
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-/// Footer hints, widest first. A single full hint is 136 cells, wider than most
+/// Footer hints, widest first. A single full hint is 127 cells, wider than most
 /// terminals, and the line is clipped rather than wrapped: the end of the list
-/// (`? help`, `q quit`) would silently disappear. Pick the widest hint that
-/// fits instead, and keep the complete list in the `?` popup.
+/// (`? help`) would silently disappear. Pick the widest hint that fits instead,
+/// and keep the complete list in the `?` popup.
 const FOOTER_HINTS: &[&str] = &[
-    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} x stop \u{00b7} +/- or \u{2190}\u{2192} vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} r refresh \u{00b7} w site \u{00b7} ? help \u{00b7} q quit ",
-    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} +/- vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} ? help \u{00b7} q quit ",
-    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} \u{2190}\u{2192} vol \u{00b7} ? help \u{00b7} q quit ",
+    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} x stop \u{00b7} +/- or \u{2190}\u{2192} vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} r refresh \u{00b7} w site \u{00b7} ? help ",
+    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} +/- vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} ? help ",
+    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} \u{2190}\u{2192} vol \u{00b7} ? help ",
 ];
 
 fn footer_hint(width: u16) -> &'static str {
@@ -382,7 +389,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         ("r", "refresh track information"),
         ("w", "open the station website"),
         ("a", "Last.fm account: sign in or out"),
-        ("q / esc", "quit"),
+        ("esc / ctrl-c", "quit"),
     ];
     let mut lines = Vec::new();
     for (key, action) in keys {
@@ -645,15 +652,15 @@ mod tests {
     }
 
     #[test]
-    fn footer_hint_always_fits_and_keeps_quit() {
-        for width in [65u16, 72, 80, 88, 100, 120, 135, 136, 200] {
+    fn footer_hint_always_fits_and_keeps_help() {
+        for width in [56u16, 65, 72, 80, 88, 91, 100, 120, 127, 136, 200] {
             let hint = footer_hint(width);
             assert!(
                 hint.chars().count() <= width as usize,
                 "{width} columns: {hint}"
             );
             assert!(
-                hint.trim_end().ends_with("q quit"),
+                hint.trim_end().ends_with("? help"),
                 "{width} columns: {hint}"
             );
         }
@@ -681,5 +688,76 @@ mod tests {
         assert_eq!(truncate("hello", 10), "hello");
         assert_eq!(truncate("hello", 4), "hel\u{2026}");
         assert_eq!(truncate("hello", 1), "\u{2026}");
+    }
+
+    #[test]
+    fn session_panel_fills_every_row_it_is_given() {
+        let recent: VecDeque<String> = (0..30)
+            .map(|i| format!("On air: artist {i} \u{2014} title {i}"))
+            .collect();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 10)).unwrap();
+        terminal
+            .draw(|frame| draw_recent(frame, &recent, frame.area()))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let rows: Vec<String> = buffer
+            .content()
+            .chunks(40)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+            .collect();
+
+        // Two borders leave eight inner rows, all of them filled with the
+        // newest airings; the oldest are the only ones dropped.
+        assert!(
+            rows[1].starts_with("\u{2502}On air: artist 0 "),
+            "{:?}",
+            rows[1]
+        );
+        assert!(
+            rows[8].starts_with("\u{2502}On air: artist 7 "),
+            "{:?}",
+            rows[8]
+        );
+        assert!(rows[9].starts_with('\u{2514}'));
+    }
+
+    #[test]
+    fn probe_resize_scratch() {
+        let long: VecDeque<String> = [
+            "On air: The Very Long Artist Name \u{2014} Some Extremely Long Track Title (Original Mix) [Remastered]",
+            "On air: Another Long Artist \u{2014} Another Long Title That Goes On And On (Extended Version)",
+            "On air: Third Artist \u{2014} A Title Long Enough To Be Cut Somewhere Near The Edge (Dub)",
+            "On air: Fourth Artist \u{2014} Yet Another Long Title That Runs Past The Panel Edge (Remix)",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let short: VecDeque<String> = [
+            "On air: Babak \u{2014} Mon Repos",
+            "On air: Patrizia Zanetti \u{2014} Scarpe Da Tennis",
+            "On air: Ray Mang \u{2014} Lock & Pop (Disco Deviance)",
+            "On air: Al Green \u{2014} L-O-V-E",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(98, 8)).unwrap();
+        terminal
+            .draw(|frame| draw_recent(frame, &long, frame.area()))
+            .unwrap();
+        terminal.backend_mut().resize(120, 8);
+        terminal
+            .draw(|frame| draw_recent(frame, &short, frame.area()))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        for row in buffer.content().chunks(120) {
+            let s: String = row.iter().map(|cell| cell.symbol()).collect();
+            println!("|{s}|");
+        }
     }
 }
