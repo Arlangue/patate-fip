@@ -30,13 +30,19 @@ Always run `cargo fmt` and `cargo clippy --all-targets` before committing.
 ## Releases
 
 - Binary releases come from tags, never from a local build:
-  `.github/workflows/release.yml` runs on `v*`, builds Windows x86_64, Linux
-  x86_64 and macOS (arm64 and x86_64), then publishes the archives plus
-  `SHA256SUMS` with `gh release create --generate-notes`.
-- The tag must equal the `[package] version` in `Cargo.toml`; the workflow
-  refuses to build otherwise. Bump it with
-  `powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Version 0.2.0`,
-  which also runs fmt/clippy/tests, commits, tags and pushes.
+  `.github/workflows/release.yml` builds Windows x86_64, Linux x86_64 and macOS
+  (arm64 and x86_64), then publishes the archives plus `SHA256SUMS` with
+  `gh release create --generate-notes`.
+- The usual entry point is the **release** workflow's *Run workflow* button with
+  `bump` = `patch` / `minor` / `major` / an explicit version. Its `tag` job bumps
+  `Cargo.toml`, runs `cargo update --workspace`, fmt and the tests, commits,
+  tags and pushes `main` and the tag; because the push uses `GITHUB_TOKEN` it
+  does not re-trigger this workflow, so that same run then builds and publishes.
+  Pushing a `v*` tag yourself skips the `tag` job.
+- Locally, `powershell -ExecutionPolicy Bypass -File scripts/release.ps1
+  -Version 0.2.0` does the bump half and pushes the tag.
+- The tag must equal the `[package] version` in `Cargo.toml`; the build job
+  refuses to run otherwise.
 - Binaries and archives keep the name `patate-fip` even though the repository is
   `patate-fip` too; do not rename the crate or the binary as part of a release.
 - `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux plus the

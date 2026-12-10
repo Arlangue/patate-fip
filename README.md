@@ -96,19 +96,25 @@ the executable, this README and the license, and `SHA256SUMS` covers every file
 of the release. The Linux binary is built on the latest Ubuntu LTS, so it wants
 a fairly recent glibc.
 
-Releases are cut from a tag by `.github/workflows/release.yml`:
+Releases are cut by `.github/workflows/release.yml`, in three ways:
+
+- **From GitHub, no checkout**: *Actions* -> **release** -> *Run workflow*, with
+  `bump` set to `patch`, `minor`, `major` or an explicit version such as `0.2.0`.
+  The workflow bumps `Cargo.toml`, refreshes `Cargo.lock`, runs fmt and the
+  tests, commits `Release v0.2.0`, tags it, then builds and publishes.
+- **From a Windows checkout**: `scripts/release.ps1` does that half locally
+  (plus clippy) and pushes the tag, which starts the build.
+- **From any checkout, by hand**: the four commands below.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Version 0.2.0
 ```
 
-The script writes the version into `Cargo.toml`, refreshes `Cargo.lock`, runs
-fmt, clippy and the tests, then commits `Release v0.2.0`, tags it and pushes.
 The tag must name the version in `Cargo.toml`, otherwise the build stops before
 producing a binary that would lie about `patate-fip --version`. A pre-release
-suffix (`-Version 0.2.0-rc.1`) publishes a pre-release.
+suffix (`0.2.0-rc.1`) publishes a pre-release.
 
-Without PowerShell, do the same by hand:
+By hand:
 
 ```sh
 # edit `version` under [package] in Cargo.toml

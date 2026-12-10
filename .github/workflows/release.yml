@@ -1,19 +1,28 @@
 name: release
 
-# Pushing a `vX.Y.Z` tag publishes a GitHub release with a binary per platform.
-# The tag must name the version in Cargo.toml: the build fails otherwise rather
-# than shipping a binary that lies about `patate-fip --version`.
+# Two ways to publish a release:
 #
-#   bump the version in Cargo.toml -> commit -> git tag -a v0.2.0 -m "patate-fip v0.2.0"
-#   -> git push origin main --follow-tags
+#   1. Actions -> release -> Run workflow, with `bump` = patch / minor / major
+#      (or an explicit version such as 0.2.0). The `tag` job bumps Cargo.toml,
+#      commits, tags and pushes, then this same run builds and publishes, so no
+#      local checkout or `git push` is involved.
+#   2. Push a `vX.Y.Z` tag yourself, which skips the bump and only builds.
 #
-# `scripts/release.ps1 -Version 0.2.0` does all of that in one go. A tag with a
-# pre-release suffix (`v0.2.0-rc.1`) is published as a pre-release.
+# Either way the tag must name the version in Cargo.toml: the build stops
+# otherwise rather than shipping a binary that lies about `patate-fip --version`.
+# A tag with a pre-release suffix (`v0.2.0-rc.1`) is published as a pre-release.
 
 on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "patch, minor, major, or an explicit version such as 0.2.0"
+        required: true
+        default: patch
+        type: string
 
 permissions:
   contents: write
@@ -27,8 +36,100 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  tag:
+    name: Bump and tag
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Work out the next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          current="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"
+          if [[ "${BUMP}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            next="${BUMP}"
+          else
+            IFS=. read -r major minor patch <<< "${current}"
+            patch="${patch%%[-+]*}"
+            case "${BUMP}" in
+              patch) patch=$((patch + 1)) ;;
+              minor) minor=$((minor + 1)); patch=0 ;;
+              major) major=$((major + 1)); minor=0; patch=0 ;;
+              *)
+                echo "::error::bump must be patch, minor, major or an explicit version, not '${BUMP}'"
+                exit 1
+                ;;
+            esac
+            next="${major}.${minor}.${patch}"
+          fi
+          echo "version=${next}" >> "${GITHUB_OUTPUT}"
+          echo "tag=v${next}" >> "${GITHUB_OUTPUT}"
+          echo "Releasing patate-fip ${current} -> ${next}"
+
+      - name: Refuse to reuse an existing tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --tags origin
+          if git rev-parse -q --verify "refs/tags/${TAG}"; then
+            echo "::error::tag ${TAG} already exists"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # rodio/cpal link against ALSA and ureq's native-tls against OpenSSL.
+      - name: Install the audio and TLS headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libssl-dev pkg-config
+
+      - name: Bump Cargo.toml and Cargo.lock
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The first `version =` in the manifest is the [package] one.
+          sed -i "0,/^version = \".*\"/s//version = \"${VERSION}\"/" Cargo.toml
+          cargo update --workspace
+          git --no-pager diff --stat
+
+      # The tag is cut from a commit CI has to be able to reproduce: the bump
+      # only touches the version strings, so the same checks must still pass.
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo test
+        run: cargo test --locked
+
+      - name: Commit, tag and push
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "Release ${TAG}"
+          git tag -a "${TAG}" -m "patate-fip ${TAG}"
+          git push origin "HEAD:main"
+          git push origin "${TAG}"
+
   build:
     name: ${{ matrix.name }}
+    needs: tag
+    if: always() && needs.tag.result != 'failure' && needs.tag.result != 'cancelled'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -47,8 +148,14 @@ jobs:
             os: macos-latest
             target: x86_64-apple-darwin
 
+    env:
+      # Set by the `tag` job on workflow_dispatch, the pushed tag otherwise.
+      TAG: ${{ needs.tag.outputs.tag || github.ref_name }}
+
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag || github.ref }}
 
       # Windows checkouts are CRLF, hence the `tr -d '\r'`.
       - name: Check the tag against the crate version
@@ -56,8 +163,8 @@ jobs:
         run: |
           set -euo pipefail
           version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | tr -d '\r' | head -n 1)"
-          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error file=Cargo.toml::the tag ${GITHUB_REF_NAME} does not match version '${version}'"
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error file=Cargo.toml::the tag ${TAG} does not match version '${version}'"
             exit 1
           fi
           echo "Building patate-fip ${version} for ${{ matrix.target }}"
@@ -86,7 +193,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $stem = "patate-fip-$env:GITHUB_REF_NAME-${{ matrix.target }}"
+          $stem = "patate-fip-$env:TAG-${{ matrix.target }}"
           $stage = "package/$stem"
           New-Item -ItemType Directory -Force -Path $stage, dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/patate-fip.exe" -Destination $stage
@@ -99,7 +206,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          stem="patate-fip-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          stem="patate-fip-${TAG}-${{ matrix.target }}"
           stage="package/${stem}"
           mkdir -p "${stage}" dist
           cp "target/${{ matrix.target }}/release/patate-fip" "${stage}/"
@@ -116,8 +223,11 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: build
+    needs: [tag, build]
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.tag.outputs.tag || github.ref_name }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -133,7 +243,6 @@ jobs:
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
