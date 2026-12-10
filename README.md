@@ -73,6 +73,11 @@ powershell -ExecutionPolicy Bypass -File assets/make-icon.ps1
 Add `-PreviewDir out` to also get a PNG per size. `assets/patate-fip.png` is the
 256 px preview used as the logo at the top of this README.
 
+At startup the player also puts that icon on its console window (`src/icon.rs`),
+so Task Manager, the taskbar and Alt-Tab show the sweet potato instead of the
+generic console icon. Windows Terminal draws its tabs with its own profile icon,
+so there the tab keeps the Windows Terminal icon.
+
 ## Usage
 
 ```sh

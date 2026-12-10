@@ -1,6 +1,7 @@
 mod app;
 mod audio;
 mod config;
+mod icon;
 mod lastfm;
 mod metadata;
 mod stations;
@@ -65,6 +66,7 @@ struct Cli {
 }
 
 fn main() -> Result<()> {
+    icon::apply();
     let cli = Cli::parse();
     let mut config = Config::load();
 
