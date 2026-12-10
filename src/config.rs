@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::window::WindowPosition;
+
 /// No Last.fm API key ships with this player: since 1 December 2026 a key is
 /// bound to the Last.fm account that owns it, so every user supplies their own.
 /// The key and its shared secret live in the config file, never in the source.
@@ -66,6 +68,9 @@ pub struct Config {
     pub volume: f32,
     pub scrobble_enabled: bool,
     pub last_station: Option<String>,
+    /// Where the console window was at the end of the last run. `None` means
+    /// the next launch centres it; see `window::place`.
+    pub window: Option<WindowPosition>,
 }
 
 impl Default for Config {
@@ -75,6 +80,7 @@ impl Default for Config {
             volume: 0.85,
             scrobble_enabled: true,
             last_station: None,
+            window: None,
         }
     }
 }
@@ -188,5 +194,17 @@ mod tests {
         assert_eq!(parsed.volume, 0.25);
         assert!(parsed.lastfm.api_key.is_empty());
         assert!(parsed.scrobble_enabled);
+        assert!(parsed.window.is_none());
+    }
+
+    #[test]
+    fn window_position_round_trips() {
+        let config = Config {
+            window: Some(WindowPosition { x: -120, y: 40 }),
+            ..Config::default()
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        let parsed: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.window, Some(WindowPosition { x: -120, y: 40 }));
     }
 }

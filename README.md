@@ -82,6 +82,13 @@ so Task Manager, the taskbar and Alt-Tab show the sweet potato instead of the
 generic console icon. Windows Terminal draws its tabs with its own profile icon,
 so there the tab keeps the Windows Terminal icon.
 
+The window is also put back where you left it: `src/window.rs` saves the
+top-left corner in the config file when the player quits and moves the console
+window there on the next run. The first launch — or a saved spot on a screen
+that is no longer plugged in — opens centred on the current monitor. Only the
+position is remembered, not the size, and Windows Terminal owns its own window
+so it ignores both.
+
 ## Releases
 
 Prebuilt binaries are published on
@@ -90,10 +97,10 @@ platform and nothing else:
 
 | Platform | File |
 | --- | --- |
-| Windows x86_64 | `patate-fip-vX.Y.Z-x86_64-pc-windows-msvc.exe` |
-| Linux x86_64 | `patate-fip-vX.Y.Z-x86_64-unknown-linux-gnu` |
-| macOS arm64 | `patate-fip-vX.Y.Z-aarch64-apple-darwin` |
-| macOS x86_64 | `patate-fip-vX.Y.Z-x86_64-apple-darwin` |
+| Windows x86_64 | `patate-fip-vX.Y.Z-windows-x86_64.exe` |
+| Linux x86_64 | `patate-fip-vX.Y.Z-linux-x86_64` |
+| macOS arm64 | `patate-fip-vX.Y.Z-macos-arm64` |
+| macOS x86_64 | `patate-fip-vX.Y.Z-macos-x86_64` |
 
 Download the one for your machine, rename it `patate-fip` (`.exe` on Windows)
 and run it. Linux and macOS need `chmod +x` first: release assets are plain

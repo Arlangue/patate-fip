@@ -13,6 +13,7 @@ use crate::lastfm::{self, LastFm, ScrobbleCmd, ScrobbleEvent};
 use crate::metadata::{self, MetaCmd, MetaEvent, Track};
 use crate::stations::{self, STATIONS};
 use crate::ui;
+use crate::window;
 
 /// The on-air clock is displayed in whole seconds, so redrawing once per second
 /// is all the display can show. Everything else redraws on change only.
@@ -162,7 +163,10 @@ impl App {
         }
     }
 
-    pub fn run(mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<()> {
+    /// Runs the event loop until the listener quits. The returned string is the
+    /// warning `shutdown` could not print: the alternate screen is still up
+    /// while the loop runs, so the caller reports it once the terminal is back.
+    pub fn run(mut self, terminal: &mut DefaultTerminal) -> anyhow::Result<Option<String>> {
         // Drawing on every tick costs a visible slice of a core, and a terminal
         // frame is far more expensive than the state update. Only redraw when
         // something changed, plus once per second while a clock is on screen.
@@ -199,8 +203,7 @@ impl App {
             }
         }
 
-        self.shutdown();
-        Ok(())
+        Ok(self.shutdown())
     }
 
     /// Whether the UI is showing a clock that advances on its own. Nothing else
@@ -666,19 +669,32 @@ impl App {
         }
     }
 
-    fn shutdown(&mut self) {
+    /// Applies the last preferences and stops the workers. A config write
+    /// failure is returned rather than printed: `eprintln!` would land in the
+    /// alternate screen, at the cursor, and vanish with it when the terminal is
+    /// restored.
+    fn shutdown(&mut self) -> Option<String> {
         self.schedule_config_save();
         self.config.last_station = Some(
             STATIONS[self.playing.unwrap_or(self.selected)]
                 .key
                 .to_string(),
         );
-        if let Err(err) = self.config.save() {
-            eprintln!("warning: could not save config: {err}");
+        // Keep the previous corner when the window cannot be asked (Windows
+        // Terminal, or a minimised/maximised window): it is still the best
+        // guess for the next run.
+        if let Some(position) = window::position() {
+            self.config.window = Some(position);
         }
+        let warning = self
+            .config
+            .save()
+            .err()
+            .map(|err| format!("warning: could not save config: {err}"));
         let _ = self.audio_tx.send(AudioCmd::Quit);
         let _ = self.meta_tx.send(MetaCmd::Stop);
         let _ = self.scrobble_tx.send(ScrobbleCmd::Stop);
+        warning
     }
 
     /// Track progress shown in the UI. Prefers the provider's on-air clock so a
@@ -706,9 +722,29 @@ impl App {
 
 pub fn run(config: Config) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
-    let result = App::new(config).run(&mut terminal);
+    let result = run_in(&mut terminal, config);
     ratatui::restore();
-    result
+    // Anything the loop could not say while the alternate screen was up is
+    // reported here, on the restored terminal.
+    if let Some(warning) = result? {
+        eprintln!("{warning}");
+    }
+    Ok(())
+}
+
+fn run_in(terminal: &mut DefaultTerminal, config: Config) -> anyhow::Result<Option<String>> {
+    // `init` enters the alternate screen but never clears it, and the renderer
+    // only writes the cells whose content differs from its own buffers, which
+    // start blank. Whatever the screen already shows in a cell the layout
+    // leaves empty — the leftovers of an earlier session, a character a child
+    // process printed — would therefore stay visible in the middle of a panel.
+    // One clear before the first frame makes the player start from an empty
+    // screen instead of from whatever the console host kept.
+    terminal.clear()?;
+    // Move the window once, before the first frame: the console window already
+    // has its final size, so centring it here needs no second resize.
+    window::place(config.window);
+    App::new(config).run(terminal)
 }
 
 pub fn unix_now() -> i64 {
@@ -762,20 +798,35 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
         // handler, but `cmd` needs the URL quoted: `Command::arg` escapes for
         // `CommandLineToArgvW`, not for cmd.exe, so pass the quotes verbatim.
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", ""])
-            .raw_arg(format!("\"{url}\""))
-            .spawn()?;
+        spawn_detached(
+            std::process::Command::new("cmd")
+                .args(["/C", "start", ""])
+                .raw_arg(format!("\"{url}\"")),
+        )?;
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(url).spawn()?;
+        spawn_detached(std::process::Command::new("open").arg(url))?;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        std::process::Command::new("xdg-open").arg(url).spawn()?;
+        spawn_detached(std::process::Command::new("xdg-open").arg(url))?;
     }
     Ok(())
+}
+
+/// Spawns the launcher without giving it our console. A child inherits the
+/// three standard streams by default, and anything it writes (`cmd` complaining
+/// about a URL, for one) would land at the cursor in the middle of the
+/// alternate screen, where the renderer never repaints a cell it considers
+/// empty: the text would stay there, in the middle of a panel.
+fn spawn_detached(command: &mut std::process::Command) -> std::io::Result<()> {
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
 }
 
 /// The volume as a whole percent, matching the value the UI and the status line

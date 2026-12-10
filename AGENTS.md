@@ -33,11 +33,13 @@ Always run `cargo fmt` and `cargo clippy --all-targets` before committing.
   `.github/workflows/release.yml` builds Windows x86_64, Linux x86_64 and macOS
   (arm64 and x86_64), then publishes the four executables plus `SHA256SUMS`
   with `gh release create --generate-notes`.
-- The release page carries the bare binaries, named
-  `patate-fip-<tag>-<target>[.exe]`, and nothing else: no archives and no copy
-  of the README or the license inside them, which would only duplicate the
-  repository. Users rename the file and `chmod +x` it on Linux and macOS,
-  because release assets do not keep the executable bit.
+- The release page carries the bare binaries, named after the tag and a short
+  platform label: `patate-fip-<tag>-<platform>[.exe]`, where `<platform>` is one
+  of `windows-x86_64`, `linux-x86_64`, `macos-arm64`, `macos-x86_64`. Nothing
+  else is attached: no archives and no copy of the README or the license inside
+  them, which would only duplicate the repository. Users rename the file and
+  `chmod +x` it on Linux and macOS, because release assets do not keep the
+  executable bit.
 - The usual entry point is the **release** workflow's *Run workflow* button with
   `bump` = `patch` / `minor` / `major` / an explicit version. Its `tag` job bumps
   `Cargo.toml`, runs `cargo update --workspace`, fmt and the tests, commits,
@@ -73,12 +75,28 @@ sends `WM_SETICON` to `GetConsoleWindow()` at startup. Windows Terminal ignores
 this (it draws tabs with its own profile icon), and the module no-ops off
 Windows, without a console, or when the resource is missing.
 
+`src/window.rs` does the same for the window's position. A console program does
+not own its window either, so a saved top-left corner is the only way to reopen
+where the listener left it: the corner is read at shutdown (`GetWindowRect`) and
+written in the config write that already happens then, and the next launch
+calls `SetWindowPos` with `SWP_NOSIZE` once, before the first frame. With no
+saved corner, or one whose rectangle no longer meets any monitor (unplugged
+screen, resolution change), the window is centred on its monitor's work area.
+A minimised or maximised window is never saved nor moved, so the previous
+corner survives. The size is deliberately never stored: resizing the terminal
+is how the listener picks the layout, and the console host remembers it.
+Windows Terminal gives the process a hidden console window, so both ends
+no-op there, as they do off Windows. The whole cost is a handful of Win32
+calls at startup and at exit, none on the audio thread and none inside the
+event loop, so it costs the player no performance.
+
 ## Architecture
 
 | File | Responsibility |
 | --- | --- |
 | `src/main.rs` | CLI parsing, command dispatch, terminal setup/teardown |
 | `src/icon.rs` | Windows-only: puts the embedded icon on the console window |
+| `src/window.rs` | Windows-only: restores the console window corner, or centres it |
 | `src/console.rs` | Windows-only: switches the console to UTF-8 for the run |
 | `src/stations.rs` | Static station catalogue and stream URLs |
 | `src/metadata.rs` | Now-playing fetchers: RadioKing widget API, Radio France `livemeta` |
@@ -157,5 +175,11 @@ Threading model:
 - Do not add blocking network calls to the main TUI loop.
 - Do not log to stdout/stderr while the alternate screen is active; push
   messages into the app status line instead.
+- Clear the terminal once before the first frame. The renderer only writes the
+  cells whose content differs from its own buffers, and those start blank, so a
+  cell the layout leaves empty is never repainted: whatever the console already
+  shows there (an earlier session, a message a child process printed) would
+  stay visible in the middle of a panel. For the same reason, a program the
+  player spawns (the browser launcher) must not inherit its standard streams.
 - Test signature generation and metadata parsing with unit tests. Tests must
   not depend on the network.

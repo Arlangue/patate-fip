@@ -138,15 +138,19 @@ jobs:
           - name: Windows x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
+            asset: windows-x86_64
           - name: Linux x86_64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            asset: linux-x86_64
           - name: macOS arm64
             os: macos-latest
             target: aarch64-apple-darwin
+            asset: macos-arm64
           - name: macOS x86_64
             os: macos-latest
             target: x86_64-apple-darwin
+            asset: macos-x86_64
 
     env:
       # Set by the `tag` job on workflow_dispatch, the pushed tag otherwise.
@@ -187,14 +191,17 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
-      # The release ships the bare executables, named after the tag and the
-      # target triple so the four of them can sit side by side on the page.
+      # The release ships the bare executables, named after the tag and a short
+      # platform label (`windows-x86_64`, `linux-x86_64`, `macos-arm64`,
+      # `macos-x86_64`) because the raw Rust target triples carry noise such as
+      # the `pc` vendor of Windows or the `unknown` vendor of Linux, which reads
+      # like a placeholder to anyone downloading the file.
       - name: Name the binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $name = "patate-fip-$env:TAG-${{ matrix.target }}.exe"
+          $name = "patate-fip-$env:TAG-${{ matrix.asset }}.exe"
           Copy-Item "target/${{ matrix.target }}/release/patate-fip.exe" "dist/$name"
           Get-ChildItem dist | Select-Object Name, Length
 
@@ -204,13 +211,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          name="patate-fip-${TAG}-${{ matrix.target }}"
+          name="patate-fip-${TAG}-${{ matrix.asset }}"
           install -m 0755 "target/${{ matrix.target }}/release/patate-fip" "dist/${name}"
           ls -l dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: patate-fip-${{ matrix.target }}
+          name: patate-fip-${{ matrix.asset }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7

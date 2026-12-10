@@ -7,6 +7,7 @@ mod lastfm;
 mod metadata;
 mod stations;
 mod ui;
+mod window;
 
 use std::io::Write;
 
@@ -229,6 +230,10 @@ fn show_config(config: &Config) {
     println!("volume: {}", config.volume);
     println!("scrobble_enabled: {}", config.scrobble_enabled);
     println!("last_station: {:?}", config.last_station);
+    match config.window {
+        Some(position) => println!("window: {},{}", position.x, position.y),
+        None => println!("window: (centre it on the next launch)"),
+    }
     println!(
         "lastfm.api_key: {}",
         if config.lastfm.has_key() {
