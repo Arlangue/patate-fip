@@ -102,6 +102,7 @@ event loop, so it costs the player no performance.
 | `src/metadata.rs` | Now-playing fetchers: RadioKing widget API, Radio France `livemeta` |
 | `src/audio.rs` | Audio thread: HTTP stream -> buffered reader -> rodio MP3 decoder |
 | `src/lastfm.rs` | Last.fm API client, request signing, auth, scrobble/now-playing |
+| `src/discord.rs` | Discord Rich Presence over the local Discord IPC socket |
 | `src/config.rs` | JSON config in the OS config dir, env overrides, session key |
 | `src/app.rs` | TUI state machine, key handling, scrobble policy, tick loop |
 | `src/ui.rs` | Pure rendering (ratatui widgets), no I/O |
@@ -114,6 +115,8 @@ Threading model:
 - `metadata::spawn_watcher` polls the current station and sends `Track` updates.
 - `lastfm::spawn_worker` performs network calls (auth/scrobble) off the UI
   thread. The UI must never block on Last.fm.
+- `discord::spawn` owns the Discord IPC socket. The UI only sends activities
+  over a channel; connecting, retrying and reconnecting happen off-thread.
 
 ## API notes (do not regress)
 
@@ -161,6 +164,42 @@ Threading model:
 - The scrobble policy: track must be at least 30 seconds long and must have
   been heard for `min(duration / 2, 240s)` while playing. Pauses do not count.
   Each airing is scrobbled at most once (deduplicate by provider track id).
+
+## Discord Rich Presence
+
+- **Off by default.** Configuration lives in `discord.enabled` /
+  `discord.client_id`, with `--no-discord` for one run, `d` inside the TUI
+  (persisted), and `PATATE_FIP_DISCORD=0|1` in the environment. Enabling it is
+  the listener's choice: never turn it on implicitly.
+- **A public application id ships in `src/config.rs` (`DISCORD_CLIENT_ID`).**
+  It only names the Discord application and is not a secret; it is what makes
+  `d` work without setup. `discord.client_id`, `DISCORD_CLIENT_ID` or
+  `--set-discord-client-id` overrides it. Never make the player fail when it is
+  absent or invalid: report it in the status line and keep playing.
+- Transport is Discord's local IPC only: `\\.\pipe\discord-ipc-N` on Windows,
+  `discord-ipc-N` under `XDG_RUNTIME_DIR`/`TMPDIR`/`/tmp` (plus Flatpak, Snap
+  and Vesktop paths) elsewhere. No account, token or HTTP call is involved.
+- Frames: little-endian `u32` opcode, little-endian `u32` length, JSON payload.
+  `0` handshake, `1` frame, `2` close. `SET_ACTIVITY` is sent as opcode `1`.
+- **Wait for the READY frame before the first activity.** Discord silently drops
+  `SET_ACTIVITY` frames written before it has answered the handshake, which is
+  why `Conn::open` reads the handshake reply instead of firing and forgetting.
+- **Put the song in the header.** `SET_ACTIVITY`'s `name` overrides the
+  "Listening to …" line, so `Presence.name` is the track title; `details`
+  carries the artist and `state` the album (or the station when the provider
+  has no album). Without a track, `name` is the station name. Never let the
+  header fall back to the app name when a track is on air.
+- The Discord state is shown in the player's bottom status panel (`off (d)`,
+  `connecting…`, the note, or `Rich Presence on`), and `d` is listed in the `?`
+  help. Do not hide a failed connection: report it there and keep playing.
+- Activity timestamps are **milliseconds**, not seconds. `type` is `2`
+  ("Listening to"), and Discord caps details/state at 128 characters and
+  buttons at 32-character labels / 512-character URLs, so `discord.rs` clips
+  by characters before sending.
+- The worker never blocks the UI and reconnects on its own: a missing Discord
+  must only change the status line (`not running, retrying`), never the audio.
+- Do not send activity updates faster than five per 20 seconds; the worker
+  already throttles to one every 5 s.
 
 ## Code conventions
 

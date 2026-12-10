@@ -61,10 +61,61 @@ impl LastFmConfig {
     }
 }
 
+/// Public Discord application id the presence is published under by default.
+/// It only names the application shown in Discord ("Listening to …"); it is not
+/// a secret. `discord.client_id` or `DISCORD_CLIENT_ID` overrides it.
+pub const DISCORD_CLIENT_ID: &str = "1580497056504746107";
+
+/// Discord Rich Presence settings.
+///
+/// Off by default. A public application id ships with the player so turning the
+/// presence on only takes `d`; a listener who wants their own application can
+/// replace it with `--set-discord-client-id`, `discord.client_id` or
+/// `DISCORD_CLIENT_ID`. When the Discord desktop app is running, the player
+/// shares the current station and track over the local IPC socket; nothing is
+/// sent to a remote server by the player itself.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiscordConfig {
+    pub enabled: bool,
+    pub client_id: String,
+}
+
+impl Default for DiscordConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id: DISCORD_CLIENT_ID.to_string(),
+        }
+    }
+}
+
+impl DiscordConfig {
+    /// Environment overrides, so a run can be tweaked without touching the file.
+    pub fn resolved(&self) -> Self {
+        let mut resolved = self.clone();
+        if let Some(id) = env_non_empty("DISCORD_CLIENT_ID") {
+            resolved.client_id = id;
+        }
+        if let Some(enabled) = env_flag("PATATE_FIP_DISCORD") {
+            resolved.enabled = enabled;
+        }
+        resolved
+    }
+
+    /// Discord client ids are snowflakes: digits only. Refuse anything else
+    /// before opening a socket, so a typo degrades to a status line.
+    pub fn has_client_id(&self) -> bool {
+        let id = self.client_id.trim();
+        (15..=21).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_digit())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub lastfm: LastFmConfig,
+    pub discord: DiscordConfig,
     pub volume: f32,
     pub scrobble_enabled: bool,
     pub last_station: Option<String>,
@@ -77,6 +128,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             lastfm: LastFmConfig::default(),
+            discord: DiscordConfig::default(),
             volume: 0.85,
             scrobble_enabled: true,
             last_station: None,
@@ -134,6 +186,15 @@ fn env_non_empty(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+fn env_flag(name: &str) -> Option<bool> {
+    let value = std::env::var(name).ok()?.trim().to_ascii_lowercase();
+    match value.as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(unix)]
 fn restrict_permissions(path: &std::path::Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -160,6 +221,26 @@ mod tests {
         assert!(!config.lastfm.is_authenticated());
         assert!(config.scrobble_enabled);
         assert!((0.0..=1.5).contains(&config.volume));
+    }
+
+    #[test]
+    fn discord_presence_is_off_by_default_but_has_a_public_app_id() {
+        let config = Config::default();
+        assert!(!config.discord.enabled);
+        assert!(config.discord.has_client_id());
+        assert_eq!(config.discord.client_id, DISCORD_CLIENT_ID);
+    }
+
+    #[test]
+    fn discord_client_ids_are_validated() {
+        let mut discord = DiscordConfig::default();
+        assert!(discord.has_client_id());
+        discord.client_id = "  ".into();
+        assert!(!discord.has_client_id());
+        discord.client_id = "not-a-snowflake".into();
+        assert!(!discord.has_client_id());
+        discord.client_id = "1580497056504746107".into();
+        assert!(discord.has_client_id());
     }
 
     #[test]
@@ -195,6 +276,9 @@ mod tests {
         assert!(parsed.lastfm.api_key.is_empty());
         assert!(parsed.scrobble_enabled);
         assert!(parsed.window.is_none());
+        assert!(!parsed.discord.enabled);
+        assert!(parsed.discord.has_client_id());
+        assert_eq!(parsed.discord.client_id, DISCORD_CLIENT_ID);
     }
 
     #[test]
@@ -206,5 +290,15 @@ mod tests {
         let json = serde_json::to_string(&config).unwrap();
         let parsed: Config = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.window, Some(WindowPosition { x: -120, y: 40 }));
+    }
+
+    #[test]
+    fn discord_presence_can_be_enabled_from_the_file() {
+        let parsed: Config = serde_json::from_str(
+            r#"{"discord":{"enabled":true,"client_id":"1580497056504746107"}}"#,
+        )
+        .unwrap();
+        assert!(parsed.discord.enabled);
+        assert!(parsed.discord.has_client_id());
     }
 }

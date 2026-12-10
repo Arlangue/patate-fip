@@ -43,12 +43,17 @@ A 100×22 terminal, drawn with the same widgets the player uses:
 - Automatic reconnection at the live edge after a network drop or a pause.
 - Last.fm "now playing" updates and scrobbles following Last.fm's radio rules
   (track ≥ 30 s, listened for at least half its length or 4 minutes).
+- Discord Rich Presence, **off by default**: a public application id ships, so
+  `d` is enough to show the song title as “Listening to `<title>`”, with the
+  artist, album, elapsed time, cover art and a button to open the station. Your
+  own application id can replace the bundled one.
 - Sign in and out of Last.fm without leaving the player (`a`).
 - Titles in any script (Thai, CJK, Arabic, …) are shown as the provider sends
   them: on Windows the player switches the console to UTF-8 so the bytes decode
   correctly. The window's font still needs the glyphs — Windows Terminal falls
   back to the installed fonts, the legacy console does not.
-- No Last.fm key or secret ships with the player; credentials stay in your config
+- No Last.fm key or secret ships with the player, and the bundled Discord
+  application id is public and replaceable; credentials stay in your config
   file, outside the repository.
 
 ## Requirements
@@ -145,15 +150,17 @@ patate-fip --station fip-jazz  # start on a given station
 patate-fip --list              # list station keys
 patate-fip --now fip           # print what is on air and exit
 patate-fip --no-scrobble       # disable scrobbling for this run
+patate-fip --no-discord        # disable Discord Rich Presence for this run
 patate-fip --probe fip         # decode 4 s and test the audio device
 patate-fip --set-lastfm-key    # store your own Last.fm API key
 patate-fip --set-lastfm-secret # store the matching API secret
+patate-fip --set-discord-client-id # store your own Discord application id
 ```
 
 Keys: `↑`/`↓` (or `k`/`j`) select, `Enter` play, `Space` pause/resume, `x` stop,
-`+`/`-` (or `→`/`←`) volume, `m` mute, `s` toggle scrobbling, `a` Last.fm account (sign in
-or out), `r` refresh track info, `w` open the station website, `?` help,
-`q` quit.
+`+`/`-` (or `→`/`←`) volume, `m` mute, `s` toggle scrobbling, `d` toggle Discord
+Rich Presence, `a` Last.fm account (sign in or out), `r` refresh track info,
+`w` open the station website, `?` help, `q` quit.
 
 ## Stations
 
@@ -252,6 +259,48 @@ been heard for `min(duration / 2, 240 s)` while playing. Pausing stops the
 counter. Tracks shorter than 30 seconds, adverts, jingles and station
 announcements are never scrobbled.
 
+## Discord Rich Presence
+
+Discord Rich Presence is **off by default**, but a **public Discord application
+id ships with patate-fip**: it only names the application shown in Discord, it is
+not a secret, and it makes the feature usable without any setup. Turn it on with
+`d` in the player (the choice is remembered) or with `"enabled": true` in
+`config.json`.
+
+You can still use your own Discord application. Create one at
+<https://discord.com/developers/applications> (**New Application**; no bot,
+server or token is needed), copy its **Application ID** and replace the bundled
+one:
+
+```sh
+patate-fip --set-discord-client-id
+```
+
+or write it to `config.json`:
+
+```json
+{ "discord": { "enabled": true, "client_id": "YOUR_APPLICATION_ID" } }
+```
+
+`DISCORD_CLIENT_ID` overrides the stored id for one run, and
+`PATATE_FIP_DISCORD=1` (`on`) / `0` (`off`) overrides the switch, like the
+Last.fm variables. `patate-fip --no-discord` forces it off for one run.
+
+While the Discord desktop app is running, your profile reads **“Listening to
+`<track title>`”**; the artist sits on the next line, then the album (or the
+station), the elapsed time and the cover art, plus a button that opens the
+station website. The same title is used for the status line at the bottom of
+Discord's member list. If Discord is not running, or the id is invalid, the
+player says so in its own bottom status line and keeps playing; it retries every
+30 seconds. `--show-config` prints the stored setting.
+
+Only the local Discord IPC socket is used: the player sends your listening to no
+server of its own, needs no Discord account or token, and does the work on a
+background thread so playback never waits for Discord. Browsers do not expose
+that socket, so the Discord **desktop** app must be running (community clients
+such as Vesktop work too). Some of them do not render external cover images even
+though the text is correct.
+
 ## How it works
 
 - **La Patate Douce** is hosted by RadioKing. The website embeds a cross-origin
@@ -280,6 +329,7 @@ src/
   metadata.rs    RadioKing / Radio France now-playing clients
   audio.rs       buffered HTTP -> MP3 decoder -> rodio
   lastfm.rs      signed Last.fm API client and background worker
+  discord.rs     Discord Rich Presence over the local IPC socket
   config.rs      JSON config, env overrides, permissions
 ```
 
@@ -295,6 +345,14 @@ src/
   another key.
 - **No track info** — the station may be between songs or broadcasting a live
   show. The player retries every 8 seconds; `r` forces a refresh.
+- **Discord shows nothing** — it is off by default: press `d`, then check the
+  player's `Discord` status line. `not running, retrying` means the Discord
+  desktop app is closed or uses a socket the player cannot reach;
+  `unavailable, retrying` means it refused the connection (a wrong overridden id
+  is the usual cause); `set discord.client_id` means the configured id is not a
+  snowflake. The bundled public id needs no setup, but the presence still needs a
+  running Discord client; the browser is not enough. `--show-config` prints the
+  stored setting.
 - **Audio errors** — run `patate-fip --probe fip` to check the output device and
   the stream decoding path.
 - **Behind live after a long pause** — this is deliberate: pausing closes the

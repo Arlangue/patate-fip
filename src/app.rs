@@ -9,6 +9,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, Ke
 
 use crate::audio::{self, AudioCmd, AudioEvent};
 use crate::config::Config;
+use crate::discord::{self, DiscordCmd, DiscordEvent, Presence};
 use crate::lastfm::{self, LastFm, ScrobbleCmd, ScrobbleEvent};
 use crate::metadata::{self, MetaCmd, MetaEvent, Track};
 use crate::stations::{self, STATIONS};
@@ -53,6 +54,14 @@ pub enum AccountDialog {
     Finishing,
 }
 
+/// Command-line overrides that apply to this run only. They are deliberately
+/// kept out of [`Config`], so quitting never writes them to disk.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Overrides {
+    pub no_scrobble: bool,
+    pub no_discord: bool,
+}
+
 pub struct App {
     pub config: Config,
     pub selected: usize,
@@ -75,6 +84,10 @@ pub struct App {
     pub scrobbled_count: u32,
     pub account: AccountDialog,
     pub auth_url: Option<String>,
+    pub discord_enabled: bool,
+    pub discord_online: bool,
+    /// Why the presence is enabled but not showing, if it is not.
+    pub discord_note: Option<String>,
 
     should_quit: bool,
     last_tick: Instant,
@@ -82,16 +95,24 @@ pub struct App {
     /// When to write pending preference changes to disk, if any.
     config_save_at: Option<Instant>,
     scrobbled: HashSet<String>,
+    /// Resolved at startup: the client id can come from the environment.
+    discord_client_id_valid: bool,
+    /// Local start of the current airing, for providers without an on-air clock.
+    discord_start: Option<i64>,
+    /// Last activity handed to the Discord worker.
+    discord_pushed: Option<Presence>,
     audio_tx: std::sync::mpsc::Sender<AudioCmd>,
     audio_rx: std::sync::mpsc::Receiver<AudioEvent>,
     meta_tx: std::sync::mpsc::Sender<MetaCmd>,
     meta_rx: std::sync::mpsc::Receiver<MetaEvent>,
     scrobble_tx: std::sync::mpsc::Sender<ScrobbleCmd>,
     scrobble_rx: std::sync::mpsc::Receiver<ScrobbleEvent>,
+    discord_tx: std::sync::mpsc::Sender<DiscordCmd>,
+    discord_rx: std::sync::mpsc::Receiver<DiscordEvent>,
 }
 
 impl App {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, overrides: Overrides) -> Self {
         let (audio_events_tx, audio_rx) = std::sync::mpsc::channel();
         let volume = config.volume.clamp(0.0, 1.5);
         let audio_tx = audio::spawn(volume, audio_events_tx);
@@ -102,6 +123,17 @@ impl App {
         let (scrobble_events_tx, scrobble_rx) = std::sync::mpsc::channel();
         let scrobble_tx = lastfm::spawn_worker(scrobble_events_tx);
         let _ = scrobble_tx.send(ScrobbleCmd::Configure(config.lastfm.clone()));
+
+        let (discord_events_tx, discord_rx) = std::sync::mpsc::channel();
+        let mut discord_config = config.discord.resolved();
+        if overrides.no_discord {
+            discord_config.enabled = false;
+        }
+        let discord_enabled = discord_config.enabled;
+        let discord_client_id_valid = discord_config.has_client_id();
+        let discord_note = (discord_enabled && !discord_client_id_valid)
+            .then(|| "set discord.client_id".to_string());
+        let discord_tx = discord::spawn(discord_events_tx, discord_config);
 
         let selected = config
             .last_station
@@ -129,7 +161,7 @@ impl App {
         };
 
         Self {
-            scrobble_enabled: config.scrobble_enabled,
+            scrobble_enabled: config.scrobble_enabled && !overrides.no_scrobble,
             volume,
             last_volume: if volume > 0.0 { volume } else { 0.85 },
             config,
@@ -150,16 +182,24 @@ impl App {
             scrobbled_count: 0,
             account: AccountDialog::Closed,
             auth_url: None,
+            discord_enabled,
+            discord_online: false,
+            discord_note,
             should_quit: false,
             last_tick: Instant::now(),
             config_save_at: None,
             scrobbled: HashSet::new(),
+            discord_client_id_valid,
+            discord_start: None,
+            discord_pushed: None,
             audio_tx,
             audio_rx,
             meta_tx,
             meta_rx,
             scrobble_tx,
             scrobble_rx,
+            discord_tx,
+            discord_rx,
         }
     }
 
@@ -250,6 +290,7 @@ impl App {
             KeyCode::Char('-') | KeyCode::Left => self.change_volume(-VOLUME_STEP_PERCENT),
             KeyCode::Char('m') => self.toggle_mute(),
             KeyCode::Char('s') => self.toggle_scrobbling(),
+            KeyCode::Char('d') => self.toggle_discord(),
             KeyCode::Char('r') => self.refresh_metadata(),
             KeyCode::Char('a') => self.open_account(),
             KeyCode::Char('w') => self.open_website(),
@@ -371,6 +412,7 @@ impl App {
         self.track = None;
         self.meta_note = None;
         self.heard = Duration::ZERO;
+        self.discord_start = None;
         self.set_message("Stopped".to_string());
     }
 
@@ -413,8 +455,108 @@ impl App {
         }
     }
 
+    fn toggle_discord(&mut self) {
+        self.discord_enabled = !self.discord_enabled;
+        self.config.discord.enabled = self.discord_enabled;
+        self.discord_online = false;
+        self.discord_pushed = None;
+        self.discord_note = (self.discord_enabled && !self.discord_client_id_valid)
+            .then(|| "set discord.client_id".to_string());
+        let _ = self
+            .discord_tx
+            .send(DiscordCmd::Enabled(self.discord_enabled));
+        self.update_discord();
+        let state = if self.discord_enabled { "on" } else { "off" };
+        self.set_message(format!("Discord Rich Presence {state}"));
+        self.schedule_config_save();
+    }
+
+    /// Pushes the activity when it differs from what Discord already shows.
+    /// Called from the event drain, so a track, pause or station change is
+    /// enough to refresh it.
+    fn update_discord(&mut self) {
+        let desired = self.desired_presence();
+        if desired == self.discord_pushed {
+            return;
+        }
+        self.discord_pushed = desired.clone();
+        let _ = self.discord_tx.send(DiscordCmd::Presence(desired));
+    }
+
+    fn desired_presence(&self) -> Option<Presence> {
+        if !self.discord_enabled {
+            return None;
+        }
+        let station = &STATIONS[self.playing?];
+        let paused = self.playback == Playback::Paused;
+        let button_label = format!("Listen on {}", station.name);
+        let button_url = station.website.to_string();
+
+        let Some(track) = self.track.as_ref() else {
+            return Some(Presence {
+                name: station.name.to_string(),
+                details: station.tagline.to_string(),
+                state: if paused {
+                    "paused".to_string()
+                } else {
+                    String::new()
+                },
+                large_image: None,
+                large_text: None,
+                started_at: None,
+                ends_at: None,
+                button_label,
+                button_url,
+            });
+        };
+
+        // The title is the headline Discord prints after "Listening to"; the
+        // artist sits on the details line and the album (or the station, when
+        // the provider has no album) on the state line.
+        let artist = track.display_artist();
+        let mut state = match track
+            .album
+            .as_deref()
+            .filter(|album| !album.trim().is_empty())
+        {
+            Some(album) => album.to_string(),
+            None => station.name.to_string(),
+        };
+        if paused {
+            state.push_str(" \u{00b7} paused");
+        }
+
+        // FIP publishes the real on-air clock; RadioKing does not, so fall back
+        // to when the player first saw this airing. Nothing counts while paused.
+        let start = track.started_at.or(self.discord_start);
+        let (started_at, ends_at) = if paused {
+            (None, None)
+        } else {
+            (
+                start,
+                track
+                    .duration
+                    .and_then(|duration| start.map(|start| start + duration as i64)),
+            )
+        };
+
+        Some(Presence {
+            name: track.title.clone(),
+            details: artist.to_string(),
+            state,
+            large_image: track.cover.clone(),
+            large_text: Some(station.name.to_string()),
+            started_at,
+            ends_at,
+            button_label,
+            button_url,
+        })
+    }
+
     /// Marks the user preferences as changed and defers the write, so a burst of
-    /// key repeats (volume) costs one file write instead of dozens.
+    /// key repeats (volume) costs one file write instead of dozens. The
+    /// scrobbling and Discord switches are written by their own toggles: a
+    /// `--no-*` override must never leak into the file.
     fn schedule_config_save(&mut self) {
         // A muted player stores the volume to come back to, so the next start
         // is not silent.
@@ -423,7 +565,6 @@ impl App {
         } else {
             self.last_volume
         };
-        self.config.scrobble_enabled = self.scrobble_enabled;
         self.config_save_at = Some(Instant::now() + CONFIG_SAVE_DELAY);
     }
 
@@ -616,6 +757,21 @@ impl App {
             }
         }
 
+        while let Ok(event) = self.discord_rx.try_recv() {
+            dirty = true;
+            match event {
+                DiscordEvent::Connected => {
+                    self.discord_online = true;
+                    self.discord_note = None;
+                }
+                DiscordEvent::Disconnected(note) => {
+                    self.discord_online = false;
+                    self.discord_note = Some(note);
+                }
+            }
+        }
+
+        self.update_discord();
         dirty
     }
 
@@ -636,6 +792,7 @@ impl App {
         if changed {
             self.heard = Duration::ZERO;
             self.on_air = true;
+            self.discord_start = Some(unix_now());
             let line = format!("On air: {} — {}", track.display_artist(), track.title);
             // The track is also shown before playback starts (while the cursor
             // moves over the station list), so only log what is actually being
@@ -694,6 +851,7 @@ impl App {
         let _ = self.audio_tx.send(AudioCmd::Quit);
         let _ = self.meta_tx.send(MetaCmd::Stop);
         let _ = self.scrobble_tx.send(ScrobbleCmd::Stop);
+        let _ = self.discord_tx.send(DiscordCmd::Stop);
         warning
     }
 
@@ -720,9 +878,9 @@ impl App {
     }
 }
 
-pub fn run(config: Config) -> anyhow::Result<()> {
+pub fn run(config: Config, overrides: Overrides) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
-    let result = run_in(&mut terminal, config);
+    let result = run_in(&mut terminal, config, overrides);
     ratatui::restore();
     // Anything the loop could not say while the alternate screen was up is
     // reported here, on the restored terminal.
@@ -732,7 +890,11 @@ pub fn run(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run_in(terminal: &mut DefaultTerminal, config: Config) -> anyhow::Result<Option<String>> {
+fn run_in(
+    terminal: &mut DefaultTerminal,
+    config: Config,
+    overrides: Overrides,
+) -> anyhow::Result<Option<String>> {
     // `init` enters the alternate screen but never clears it, and the renderer
     // only writes the cells whose content differs from its own buffers, which
     // start blank. Whatever the screen already shows in a cell the layout
@@ -744,7 +906,7 @@ fn run_in(terminal: &mut DefaultTerminal, config: Config) -> anyhow::Result<Opti
     // Move the window once, before the first frame: the console window already
     // has its final size, so centring it here needs no second resize.
     window::place(config.window);
-    App::new(config).run(terminal)
+    App::new(config, overrides).run(terminal)
 }
 
 pub fn unix_now() -> i64 {
