@@ -31,8 +31,13 @@ Always run `cargo fmt` and `cargo clippy --all-targets` before committing.
 
 - Binary releases come from tags, never from a local build:
   `.github/workflows/release.yml` builds Windows x86_64, Linux x86_64 and macOS
-  (arm64 and x86_64), then publishes the archives plus `SHA256SUMS` with
-  `gh release create --generate-notes`.
+  (arm64 and x86_64), then publishes the four executables plus `SHA256SUMS`
+  with `gh release create --generate-notes`.
+- The release page carries the bare binaries, named
+  `patate-fip-<tag>-<target>[.exe]`, and nothing else: no archives and no copy
+  of the README or the license inside them, which would only duplicate the
+  repository. Users rename the file and `chmod +x` it on Linux and macOS,
+  because release assets do not keep the executable bit.
 - The usual entry point is the **release** workflow's *Run workflow* button with
   `bump` = `patch` / `minor` / `major` / an explicit version. Its `tag` job bumps
   `Cargo.toml`, runs `cargo update --workspace`, fmt and the tests, commits,
@@ -43,8 +48,8 @@ Always run `cargo fmt` and `cargo clippy --all-targets` before committing.
   -Version 0.2.0` does the bump half and pushes the tag.
 - The tag must equal the `[package] version` in `Cargo.toml`; the build job
   refuses to run otherwise.
-- Binaries and archives keep the name `patate-fip` even though the repository is
-  `patate-fip` too; do not rename the crate or the binary as part of a release.
+- Binaries keep the name `patate-fip` even though the repository is `patate-fip`
+  too; do not rename the crate or the binary as part of a release.
 - `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux plus the
   tests on Windows for every push to `main` and every pull request. Windows is
   there because `build.rs` embeds the icon with `rc.exe`.

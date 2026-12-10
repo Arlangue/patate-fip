@@ -81,20 +81,22 @@ so there the tab keeps the Windows Terminal icon.
 ## Releases
 
 Prebuilt binaries are published on
-[Releases](https://github.com/Arlangue/patate-fip/releases), one archive per
-platform:
+[Releases](https://github.com/Arlangue/patate-fip/releases), one file per
+platform and nothing else:
 
-| Platform | Archive |
+| Platform | File |
 | --- | --- |
-| Windows x86_64 | `patate-fip-vX.Y.Z-x86_64-pc-windows-msvc.zip` |
-| Linux x86_64 | `patate-fip-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
-| macOS arm64 | `patate-fip-vX.Y.Z-aarch64-apple-darwin.tar.gz` |
-| macOS x86_64 | `patate-fip-vX.Y.Z-x86_64-apple-darwin.tar.gz` |
+| Windows x86_64 | `patate-fip-vX.Y.Z-x86_64-pc-windows-msvc.exe` |
+| Linux x86_64 | `patate-fip-vX.Y.Z-x86_64-unknown-linux-gnu` |
+| macOS arm64 | `patate-fip-vX.Y.Z-aarch64-apple-darwin` |
+| macOS x86_64 | `patate-fip-vX.Y.Z-x86_64-apple-darwin` |
 
-Unzip or untar, run `patate-fip`; nothing else is needed. Each archive contains
-the executable, this README and the license, and `SHA256SUMS` covers every file
-of the release. The Linux binary is built on the latest Ubuntu LTS, so it wants
-a fairly recent glibc.
+Download the one for your machine, rename it `patate-fip` (`.exe` on Windows)
+and run it. Linux and macOS need `chmod +x` first: release assets are plain
+bytes and do not carry the executable bit. `SHA256SUMS` covers every file of the
+release. The Linux binary is built on the latest Ubuntu LTS, so it wants a
+fairly recent glibc, and the macOS ones are unsigned:
+`xattr -d com.apple.quarantine ./patate-fip` lets Gatekeeper run them.
 
 Releases are cut by `.github/workflows/release.yml`, in three ways:
 

@@ -187,31 +187,25 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
-      # Both packagers lay the files out the same way: a single directory named
-      # after the archive, holding the executable, the README and the license.
-      - name: Package (Windows)
+      # The release ships the bare executables, named after the tag and the
+      # target triple so the four of them can sit side by side on the page.
+      - name: Name the binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $stem = "patate-fip-$env:TAG-${{ matrix.target }}"
-          $stage = "package/$stem"
-          New-Item -ItemType Directory -Force -Path $stage, dist | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/patate-fip.exe" -Destination $stage
-          Copy-Item README.md, LICENSE -Destination $stage
-          Compress-Archive -Path $stage -DestinationPath "dist/$stem.zip"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $name = "patate-fip-$env:TAG-${{ matrix.target }}.exe"
+          Copy-Item "target/${{ matrix.target }}/release/patate-fip.exe" "dist/$name"
           Get-ChildItem dist | Select-Object Name, Length
 
-      - name: Package (Unix)
+      - name: Name the binary (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          stem="patate-fip-${TAG}-${{ matrix.target }}"
-          stage="package/${stem}"
-          mkdir -p "${stage}" dist
-          cp "target/${{ matrix.target }}/release/patate-fip" "${stage}/"
-          cp README.md LICENSE "${stage}/"
-          tar --create --gzip --file "dist/${stem}.tar.gz" -C package "${stem}"
+          mkdir -p dist
+          name="patate-fip-${TAG}-${{ matrix.target }}"
+          install -m 0755 "target/${{ matrix.target }}/release/patate-fip" "dist/${name}"
           ls -l dist
 
       - uses: actions/upload-artifact@v4
