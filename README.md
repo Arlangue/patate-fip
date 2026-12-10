@@ -14,10 +14,10 @@ A 100×22 terminal, drawn with the same widgets the player uses:
  ((o))  patate·fip                                                            la patate douce · fip 
 ┌ Stations ───────────────────┐┌ Now playing ──────────────────────────────────────────────────────┐
 │ La Patate Douce             ││FIP                                                                │
-│ > La Patate Douce           ││La radio la plus éclectique du monde                               │
+│   La Patate Douce           ││La radio la plus éclectique du monde                               │
 │                             ││                                                                   │
 │ FIP                         ││Tonight you might                                                  │
-│   FIP                       ││Synthia                                                            │
+│ > FIP                       ││Synthia                                                            │
 │   FIP Rock                  │┌ On air ───────────────────────────────────────────────────────────┐
 │   FIP Jazz                  ││███████████████████████████02:14 / 03:43░░░░░░░░░░░░░░░░░░░░░░░░░░░│
 │   FIP Groove                │└───────────────────────────────────────────────────────────────────┘
