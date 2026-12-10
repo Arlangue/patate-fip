@@ -27,6 +27,24 @@ cargo run -- --check-lastfm
 Always run `cargo fmt` and `cargo clippy --all-targets` before committing.
 `cargo test` must pass.
 
+## Releases
+
+- Binary releases come from tags, never from a local build:
+  `.github/workflows/release.yml` runs on `v*`, builds Windows x86_64, Linux
+  x86_64 and macOS (arm64 and x86_64), then publishes the archives plus
+  `SHA256SUMS` with `gh release create --generate-notes`.
+- The tag must equal the `[package] version` in `Cargo.toml`; the workflow
+  refuses to build otherwise. Bump it with
+  `powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Version 0.2.0`,
+  which also runs fmt/clippy/tests, commits, tags and pushes.
+- Binaries and archives keep the name `patate-fip` even though the repository is
+  `patate-fip` too; do not rename the crate or the binary as part of a release.
+- `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux plus the
+  tests on Windows for every push to `main` and every pull request. Windows is
+  there because `build.rs` embeds the icon with `rc.exe`.
+- Linux builds need `libasound2-dev`, `libssl-dev` and `pkg-config` on the
+  runner; the workflows install them. Never disable them by dropping features.
+
 ## Icon and executable metadata
 
 `build.rs` embeds `assets/patate-fip.ico` and the version strings in the Windows

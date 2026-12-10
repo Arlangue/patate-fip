@@ -1,0 +1,149 @@
+name: release
+
+# Pushing a `vX.Y.Z` tag publishes a GitHub release with a binary per platform.
+# The tag must name the version in Cargo.toml: the build fails otherwise rather
+# than shipping a binary that lies about `patate-fip --version`.
+#
+#   bump the version in Cargo.toml -> commit -> git tag -a v0.2.0 -m "patate-fip v0.2.0"
+#   -> git push origin main --follow-tags
+#
+# `scripts/release.ps1 -Version 0.2.0` does all of that in one go. A tag with a
+# pre-release suffix (`v0.2.0-rc.1`) is published as a pre-release.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: Linux x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - name: macOS arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - name: macOS x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Windows checkouts are CRLF, hence the `tr -d '\r'`.
+      - name: Check the tag against the crate version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | tr -d '\r' | head -n 1)"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error file=Cargo.toml::the tag ${GITHUB_REF_NAME} does not match version '${version}'"
+            exit 1
+          fi
+          echo "Building patate-fip ${version} for ${{ matrix.target }}"
+
+      # rodio/cpal link against ALSA and ureq's native-tls against OpenSSL.
+      - name: Install the audio and TLS headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libssl-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      # Both packagers lay the files out the same way: a single directory named
+      # after the archive, holding the executable, the README and the license.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stem = "patate-fip-$env:GITHUB_REF_NAME-${{ matrix.target }}"
+          $stage = "package/$stem"
+          New-Item -ItemType Directory -Force -Path $stage, dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/patate-fip.exe" -Destination $stage
+          Copy-Item README.md, LICENSE -Destination $stage
+          Compress-Archive -Path $stage -DestinationPath "dist/$stem.zip"
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          stem="patate-fip-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          stage="package/${stem}"
+          mkdir -p "${stage}" dist
+          cp "target/${{ matrix.target }}/release/patate-fip" "${stage}/"
+          cp README.md LICENSE "${stage}/"
+          tar --create --gzip --file "dist/${stem}.tar.gz" -C package "${stem}"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patate-fip-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          flags=()
+          case "${TAG}" in
+            *-*) flags+=(--prerelease) ;;
+          esac
+          gh release create "${TAG}" dist/* \
+            --repo "${REPO}" \
+            --verify-tag \
+            --title "patate-fip ${TAG}" \
+            --generate-notes \
+            "${flags[@]}"

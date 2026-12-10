@@ -78,6 +78,46 @@ so Task Manager, the taskbar and Alt-Tab show the sweet potato instead of the
 generic console icon. Windows Terminal draws its tabs with its own profile icon,
 so there the tab keeps the Windows Terminal icon.
 
+## Releases
+
+Prebuilt binaries are published on
+[Releases](https://github.com/Arlangue/patate-fip/releases), one archive per
+platform:
+
+| Platform | Archive |
+| --- | --- |
+| Windows x86_64 | `patate-fip-vX.Y.Z-x86_64-pc-windows-msvc.zip` |
+| Linux x86_64 | `patate-fip-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS arm64 | `patate-fip-vX.Y.Z-aarch64-apple-darwin.tar.gz` |
+| macOS x86_64 | `patate-fip-vX.Y.Z-x86_64-apple-darwin.tar.gz` |
+
+Unzip or untar, run `patate-fip`; nothing else is needed. Each archive contains
+the executable, this README and the license, and `SHA256SUMS` covers every file
+of the release. The Linux binary is built on the latest Ubuntu LTS, so it wants
+a fairly recent glibc.
+
+Releases are cut from a tag by `.github/workflows/release.yml`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Version 0.2.0
+```
+
+The script writes the version into `Cargo.toml`, refreshes `Cargo.lock`, runs
+fmt, clippy and the tests, then commits `Release v0.2.0`, tags it and pushes.
+The tag must name the version in `Cargo.toml`, otherwise the build stops before
+producing a binary that would lie about `patate-fip --version`. A pre-release
+suffix (`-Version 0.2.0-rc.1`) publishes a pre-release.
+
+Without PowerShell, do the same by hand:
+
+```sh
+# edit `version` under [package] in Cargo.toml
+cargo update --workspace          # refreshes the crate version in Cargo.lock
+git commit -am "Release v0.2.0"
+git tag -a v0.2.0 -m "patate-fip v0.2.0"
+git push origin main --follow-tags
+```
+
 ## Usage
 
 ```sh
