@@ -305,11 +305,30 @@ fn draw_recent(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
+/// Footer hints, widest first. A single full hint is 136 cells, wider than most
+/// terminals, and the line is clipped rather than wrapped: the end of the list
+/// (`? help`, `q quit`) would silently disappear. Pick the widest hint that
+/// fits instead, and keep the complete list in the `?` popup.
+const FOOTER_HINTS: &[&str] = &[
+    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} x stop \u{00b7} +/- or \u{2190}\u{2192} vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} r refresh \u{00b7} w site \u{00b7} ? help \u{00b7} q quit ",
+    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} +/- vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} ? help \u{00b7} q quit ",
+    " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} \u{2190}\u{2192} vol \u{00b7} ? help \u{00b7} q quit ",
+];
+
+fn footer_hint(width: u16) -> &'static str {
+    let width = width as usize;
+    FOOTER_HINTS
+        .iter()
+        .find(|hint| hint.chars().count() <= width)
+        .copied()
+        .unwrap_or(FOOTER_HINTS[FOOTER_HINTS.len() - 1])
+}
+
 fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let hint = if app.show_help {
         " esc close help "
     } else {
-        " \u{2191}\u{2193} select \u{00b7} enter play \u{00b7} space pause \u{00b7} x stop \u{00b7} +/- or \u{2190}\u{2192} vol \u{00b7} m mute \u{00b7} s scrobble \u{00b7} a account \u{00b7} r refresh \u{00b7} w site \u{00b7} ? help \u{00b7} q quit "
+        footer_hint(area.width)
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(hint, Style::new().fg(DIM))))
@@ -590,6 +609,34 @@ mod tests {
         assert!(row.starts_with(" ((o))  patate\u{00b7}fip"));
         assert!(row.ends_with("la patate douce \u{00b7} fip "));
         assert_eq!(row.chars().count(), 60);
+    }
+
+    #[test]
+    fn footer_hints_get_narrower() {
+        for pair in FOOTER_HINTS.windows(2) {
+            assert!(
+                pair[0].chars().count() > pair[1].chars().count(),
+                "hints must be ordered widest first"
+            );
+        }
+    }
+
+    #[test]
+    fn footer_hint_always_fits_and_keeps_quit() {
+        for width in [65u16, 72, 80, 88, 100, 120, 135, 136, 200] {
+            let hint = footer_hint(width);
+            assert!(
+                hint.chars().count() <= width as usize,
+                "{width} columns: {hint}"
+            );
+            assert!(
+                hint.trim_end().ends_with("q quit"),
+                "{width} columns: {hint}"
+            );
+        }
+        assert_eq!(footer_hint(136), FOOTER_HINTS[0]);
+        assert_eq!(footer_hint(100), FOOTER_HINTS[1]);
+        assert_eq!(footer_hint(88), FOOTER_HINTS[2]);
     }
 
     #[test]

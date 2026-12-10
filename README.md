@@ -1,21 +1,38 @@
+<p align="center">
+  <img src="assets/patate-fip.png" width="112"
+       alt="patate-fip: a sweet potato broadcasting radio waves">
+</p>
+
 # patate-fip
 
 A terminal radio player for **La Patate Douce** and every **FIP** webradio, with
 live track information and **Last.fm** scrobbling.
 
+A 100×22 terminal, drawn with the same widgets the player uses:
+
 ```
- ((o))  patate·fip                                        la patate douce · fip
-┌ Stations ────────────────────┐┌ Now playing ───────────────────────────────┐
-│ La Patate Douce              ││ FIP  La radio la plus éclectique du monde  │
-│  ▸ La Patate Douce           ││                                             │
-│ FIP                          ││ Tonight you might                           │
-│  ▶ FIP                       ││ Synthia                                     │
-│    FIP Rock                  ││                                             │
-│    FIP Jazz                  ││ On air ██████████████░░░░░░░  02:14 / 03:43 │
-│    FIP Groove                ││ Audio playing   Volume ████████░░ 80%       │
-│    …                         ││ Last.fm alice · scrobbling on · 3 this session│
-└──────────────────────────────┘└─────────────────────────────────────────────┘
- ↑↓ select · enter play · space pause · x stop · +/- or ←→ vol · m mute · s scrobble · a account · ? help · q quit
+ ((o))  patate·fip                                                            la patate douce · fip 
+┌ Stations ───────────────────┐┌ Now playing ──────────────────────────────────────────────────────┐
+│ La Patate Douce             ││FIP                                                                │
+│ > La Patate Douce           ││La radio la plus éclectique du monde                               │
+│                             ││                                                                   │
+│ FIP                         ││Tonight you might                                                  │
+│   FIP                       ││Synthia                                                            │
+│   FIP Rock                  │┌ On air ───────────────────────────────────────────────────────────┐
+│   FIP Jazz                  ││███████████████████████████02:14 / 03:43░░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│   FIP Groove                │└───────────────────────────────────────────────────────────────────┘
+│   FIP Monde                 ││Audio    playing   Volume █████░░░░░ 80%                           │
+│   FIP Nouveautés            ││Last.fm  alice · scrobbling on · 3 this session                    │
+│   FIP Reggae                ││Ready                                                              │
+│   FIP Electro               ││                                                                   │
+│   FIP Metal                 ││                                                                   │
+│   FIP Pop                   │┌ Session ──────────────────────────────────────────────────────────┐
+│   FIP Hip-Hop               ││On air: Synthia — Tonight you might                                │
+│   FIP Sacré français        ││On air: L'Impératrice — Pulsar                                     │
+│   FIP Cultes                ││On air: Bibi Club — Le feu                                         │
+│                             │└───────────────────────────────────────────────────────────────────┘
+└─────────────────────────────┘└───────────────────────────────────────────────────────────────────┘
+ ↑↓ select · enter play · space pause · +/- vol · m mute · s scrobble · a account · ? help · q quit 
 ```
 
 ## Features
@@ -52,6 +69,9 @@ just without the icon. The icon is generated, not hand-drawn — redraw it with:
 ```powershell
 powershell -ExecutionPolicy Bypass -File assets/make-icon.ps1
 ```
+
+Add `-PreviewDir out` to also get a PNG per size. `assets/patate-fip.png` is the
+256 px preview used as the logo at the top of this README.
 
 ## Usage
 
