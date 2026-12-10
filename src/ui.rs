@@ -1,5 +1,7 @@
 //! Rendering only. Nothing in this module performs I/O.
 
+use std::borrow::Cow;
+
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -166,16 +168,16 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect) {
 
     if let Some(track) = app.track.as_ref() {
         lines.push(Line::from(Span::styled(
-            track.title.clone(),
+            display(&track.title),
             Style::new().fg(Color::White).bold(),
         )));
         let mut artist = vec![Span::styled(
-            track.display_artist().to_string(),
+            display(track.display_artist()),
             Style::new().fg(COOL),
         )];
         if let Some(album) = track.album.as_deref() {
             artist.push(Span::styled(
-                format!("  \u{2014}  {album}"),
+                format!("  \u{2014}  {}", display(album)),
                 Style::new().fg(DIM),
             ));
         }
@@ -283,7 +285,10 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         ]),
         lastfm,
         Line::from(Span::styled(
-            truncate(&app.message, area.width.saturating_sub(2) as usize),
+            truncate(
+                &display(&app.message),
+                area.width.saturating_sub(2) as usize,
+            ),
             Style::new().fg(Color::Gray),
         )),
     ];
@@ -294,7 +299,7 @@ fn draw_recent(frame: &mut Frame, app: &App, area: Rect) {
     let mut lines: Vec<Line> = Vec::new();
     for item in &app.recent {
         lines.push(Line::from(Span::styled(
-            truncate(item, area.width.saturating_sub(2) as usize),
+            truncate(&display(item), area.width.saturating_sub(2) as usize),
             Style::new().fg(Color::Gray),
         )));
     }
@@ -546,6 +551,65 @@ fn clock(seconds: u64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// Screen-safe text.
+///
+/// The fonts shipped with the Windows console carry Latin, Greek, Cyrillic and
+/// the symbols this UI already draws, but no Thai, CJK, Arabic, Hebrew, Indic
+/// or Hangul glyphs: the console paints those as "?" (La Patate Douce plays
+/// Thai tracks like any other station). The screen therefore gets an ASCII
+/// transliteration (a Thai title reads as `swasdii`) while the stored track
+/// keeps the original text, so Last.fm still receives it verbatim.
+///
+/// Other platforms print the text untouched: their terminals cover these
+/// scripts, and replacing them would lose information for no reason.
+#[cfg(windows)]
+fn display(text: &str) -> Cow<'_, str> {
+    if text.chars().all(console_can_draw) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if console_can_draw(ch) {
+            out.push(ch);
+        } else if let Some(ascii) = deunicode::deunicode_char(ch) {
+            // Characters with no ASCII form (combining marks, controls) are
+            // dropped: the transliteration of the surrounding letters already
+            // carries the word.
+            out.push_str(ascii);
+        }
+    }
+    if out.trim().is_empty() {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(out)
+    }
+}
+
+#[cfg(not(windows))]
+fn display(text: &str) -> Cow<'_, str> {
+    Cow::Borrowed(text)
+}
+
+/// Whether the stock Windows console fonts (Consolas, Cascadia) have a glyph
+/// for `ch`. Ranges outside this list are exactly the ones the console shows
+/// as "?", so [`display`] transliterates them.
+#[cfg(windows)]
+fn console_can_draw(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x0020..=0x007e       // ASCII
+            | 0x00a0..=0x024f // Latin-1 Supplement .. Latin Extended-B
+            | 0x0370..=0x04ff // Greek and Cyrillic
+            | 0x2000..=0x206f // general punctuation (·, –, —, …)
+            | 0x20a0..=0x20bf // currency signs
+            | 0x2190..=0x21ff // arrows (footer hints)
+            | 0x2200..=0x22ff // mathematical operators
+            | 0x2500..=0x257f // box drawing (panels)
+            | 0x2580..=0x259f // block elements (volume meter)
+            | 0x25a0..=0x25ff // geometric shapes
+    )
+}
+
 fn meter(value: f64, width: usize) -> String {
     let filled = ((value.clamp(0.0, 1.0)) * width as f64).round() as usize;
     format!(
@@ -658,5 +722,33 @@ mod tests {
         assert_eq!(truncate("hello", 10), "hello");
         assert_eq!(truncate("hello", 4), "hel\u{2026}");
         assert_eq!(truncate("hello", 1), "\u{2026}");
+    }
+
+    #[test]
+    fn text_the_screen_can_draw_is_left_alone() {
+        // French accents, dashes and the box-drawing characters the panels use
+        // are already part of the console fonts.
+        let text = "Ma sorci\u{00e8}re \u{2014} \u{00c7}a va \u{2588}\u{2591}";
+        assert_eq!(display(text), text);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_transliterates_scripts_its_fonts_lack() {
+        // A Thai airing on La Patate Douce used to reach the screen as "?????".
+        assert_eq!(
+            display("\u{e2a}\u{e27}\u{e31}\u{e2a}\u{e14}\u{e35}"),
+            "swasdii"
+        );
+        assert_eq!(
+            display("\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}"),
+            "konnitiha"
+        );
+
+        // Scripts are transliterated glyph by glyph; Latin text survives.
+        assert_eq!(
+            display("\u{e2a}\u{e27}\u{e31}\u{e2a}\u{e14}\u{e35} (Thailand)"),
+            "swasdii (Thailand)"
+        );
     }
 }

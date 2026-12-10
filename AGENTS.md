@@ -146,6 +146,11 @@ Threading model:
 ## Code conventions
 
 - Keep modules focused; UI code stays free of network and audio calls.
+- Track text reaches the screen through `ui::display`. The Windows console fonts
+  have no Thai, CJK, Arabic, Hebrew, Indic or Hangul glyphs and draw them as "?",
+  so on Windows the TUI shows an ASCII transliteration (`deunicode`) while the
+  stored `Track` keeps the original string for Last.fm. Never transliterate a
+  title before scrobbling it.
 - Prefer `anyhow` at binary boundaries and `String` error messages across
   thread channels.
 - Do not add blocking network calls to the main TUI loop.
