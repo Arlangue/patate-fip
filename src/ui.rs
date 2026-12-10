@@ -145,7 +145,7 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect) {
     let parts = Layout::vertical([
         Constraint::Length(5),
         Constraint::Length(3),
-        Constraint::Length(5),
+        Constraint::Length(4),
         Constraint::Min(2),
     ])
     .split(inner);
@@ -274,6 +274,27 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         meter((app.volume / 1.5) as f64, 10),
         app.volume * 100.0
     );
+    let discord = if !app.discord_enabled {
+        Line::from(vec![
+            Span::styled("Discord  ", Style::new().fg(DIM)),
+            Span::styled("off (d)", Style::new().fg(DIM)),
+        ])
+    } else if let Some(note) = app.discord_note.as_deref() {
+        Line::from(vec![
+            Span::styled("Discord  ", Style::new().fg(DIM)),
+            Span::styled(note.to_string(), Style::new().fg(ACCENT)),
+        ])
+    } else if app.discord_online {
+        Line::from(vec![
+            Span::styled("Discord  ", Style::new().fg(DIM)),
+            Span::styled("Rich Presence on", Style::new().fg(GOOD)),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled("Discord  ", Style::new().fg(DIM)),
+            Span::styled("connecting\u{2026}", Style::new().fg(DIM)),
+        ])
+    };
     let lines = vec![
         Line::from(vec![
             Span::styled("Audio    ", Style::new().fg(DIM)),
@@ -282,6 +303,7 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
             Span::styled(volume, Style::new().fg(COOL)),
         ]),
         lastfm,
+        discord,
         Line::from(Span::styled(
             truncate(&app.message, area.width.saturating_sub(2) as usize),
             Style::new().fg(Color::Gray),
@@ -339,7 +361,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
 
 fn draw_help(frame: &mut Frame, area: Rect) {
     let width = area.width.saturating_sub(8).min(64);
-    let height = 17.min(area.height.saturating_sub(2));
+    let height = 18.min(area.height.saturating_sub(2));
     let popup = Rect {
         x: area.x + (area.width - width) / 2,
         y: area.y + (area.height - height) / 2,
@@ -356,6 +378,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         ("+ / -, \u{2190} / \u{2192}", "volume (1% steps)"),
         ("m", "mute"),
         ("s", "toggle Last.fm scrobbling"),
+        ("d", "toggle Discord Rich Presence"),
         ("r", "refresh track information"),
         ("w", "open the station website"),
         ("a", "Last.fm account: sign in or out"),

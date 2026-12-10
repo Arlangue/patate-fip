@@ -2,6 +2,7 @@ mod app;
 mod audio;
 mod config;
 mod console;
+mod discord;
 mod icon;
 mod lastfm;
 mod metadata;
@@ -45,6 +46,10 @@ struct Cli {
     #[arg(long)]
     set_lastfm_secret: bool,
 
+    /// Save your Discord application id, read from stdin, into the config file.
+    #[arg(long)]
+    set_discord_client_id: bool,
+
     /// Station key to start with.
     #[arg(long, value_name = "STATION")]
     station: Option<String>,
@@ -52,6 +57,10 @@ struct Cli {
     /// Start with scrobbling disabled for this run.
     #[arg(long)]
     no_scrobble: bool,
+
+    /// Force Discord Rich Presence off for this run.
+    #[arg(long)]
+    no_discord: bool,
 
     /// Print the configuration file path and its non-secret contents.
     #[arg(long)]
@@ -88,6 +97,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    if cli.set_discord_client_id {
+        save_discord_client_id(&mut config)?;
+        return Ok(());
+    }
+
     if cli.show_config {
         show_config(&config);
         return Ok(());
@@ -116,11 +130,14 @@ fn main() -> Result<()> {
         }
         config.last_station = Some(key.to_string());
     }
-    if cli.no_scrobble {
-        config.scrobble_enabled = false;
-    }
 
-    app::run(config)
+    app::run(
+        config,
+        app::Overrides {
+            no_scrobble: cli.no_scrobble,
+            no_discord: cli.no_discord,
+        },
+    )
 }
 
 fn list_stations() {
@@ -206,6 +223,30 @@ fn save_lastfm_secret(config: &mut Config) -> Result<()> {
     Ok(())
 }
 
+fn save_discord_client_id(config: &mut Config) -> Result<()> {
+    println!("patate-fip ships a public Discord application id; this replaces it.");
+    println!("Create your own at https://discord.com/developers/applications (New Application),");
+    println!("then copy its Application ID (a public id, not a secret).");
+    print!("application id> ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    let id = line.trim();
+    if id.is_empty() {
+        bail!("no application id provided");
+    }
+    let mut discord = config.discord.clone();
+    discord.client_id = id.to_string();
+    if !discord.has_client_id() {
+        bail!("`{id}` is not a Discord application id (15 to 21 digits)");
+    }
+    config.discord.client_id = id.to_string();
+    config.save()?;
+    println!("Saved to {}", Config::path().display());
+    println!("Rich Presence uses it once enabled (`d` in the player, or discord.enabled).");
+    Ok(())
+}
+
 fn require_lastfm_credentials(config: &Config) -> Result<()> {
     if !config.lastfm.has_key() {
         bail!(
@@ -228,6 +269,15 @@ fn show_config(config: &Config) {
     println!("config: {}", Config::path().display());
     println!("volume: {}", config.volume);
     println!("scrobble_enabled: {}", config.scrobble_enabled);
+    println!("discord.enabled: {}", config.discord.enabled);
+    println!(
+        "discord.client_id: {}",
+        if config.discord.has_client_id() {
+            config.discord.client_id.as_str()
+        } else {
+            "(unset)"
+        }
+    );
     println!("last_station: {:?}", config.last_station);
     println!(
         "lastfm.api_key: {}",
