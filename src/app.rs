@@ -502,7 +502,6 @@ impl App {
                     String::new()
                 },
                 large_image: None,
-                large_text: None,
                 started_at: None,
                 ends_at: None,
                 button_label,
@@ -511,12 +510,12 @@ impl App {
         };
 
         // The title is the headline Discord prints after "Listening to", the
-        // artist sits on the details line, and the album on the cover caption.
-        // The station is not named: the song, the artist and the album are what
-        // the profile shows, and the button opens the station.
+        // artist sits on the details line and the album on the state line: the
+        // three lines of the profile card. The station is not named: the song,
+        // the artist and the album are what the profile shows, and the button
+        // opens the station.
         let artist = track.display_artist();
-        let (mut state, large_text) =
-            presence_lines(track.cover.as_deref(), track.album.as_deref());
+        let mut state = presence_state(track.album.as_deref());
         if paused {
             if state.is_empty() {
                 state = "paused".to_string();
@@ -544,7 +543,6 @@ impl App {
             details: artist.to_string(),
             state,
             large_image: track.cover.clone(),
-            large_text,
             started_at,
             ends_at,
             button_label,
@@ -990,25 +988,14 @@ fn spawn_detached(command: &mut std::process::Command) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// The two Discord lines that follow the track title: `state`, then the cover
-/// caption (`assets.large_text`), which is also the image's hover text.
+/// The album, as the `state` line Discord prints under the artist.
 ///
-/// Discord prints `large_text` as a line under `state`, not only as the hover
-/// text the API documentation describes, so the album only goes there when a
-/// cover is on screen: it reads once as the caption line and once on hover.
-/// Without a cover there is nothing to hover, and the album stays on the state
-/// line so it is not lost. Nothing fills either line when the provider knows no
-/// album: the station is deliberately absent, since the profile is about the
-/// song and the button already opens the station.
-fn presence_lines(cover: Option<&str>, album: Option<&str>) -> (String, Option<String>) {
-    let album = album.map(str::trim).filter(|album| !album.is_empty());
-    match album {
-        Some(album) if cover.is_some_and(|cover| cover.starts_with("https://")) => {
-            (String::new(), Some(album.to_string()))
-        }
-        Some(album) => (album.to_string(), None),
-        None => (String::new(), None),
-    }
+/// Discord also prints `assets.large_text` as a line, so the album goes on
+/// `state` alone: a caption would print it twice. Nothing fills the line when
+/// the provider knows no album; the station is deliberately not a fallback,
+/// since the profile is about the song and the button already opens the station.
+fn presence_state(album: Option<&str>) -> String {
+    album.map(str::trim).unwrap_or_default().to_string()
 }
 
 /// The volume as a whole percent, matching the value the UI and the status line
@@ -1052,27 +1039,15 @@ mod tests {
     }
 
     #[test]
-    fn discord_puts_the_album_on_the_cover_caption() {
-        const COVER: Option<&str> = Some("https://www.radiofrance.fr/pikapi/images/abc/400x400");
+    fn discord_shows_the_album_and_never_the_station() {
         const ALBUM: &str = "Now That's What I Call Music! 39";
 
-        // A cover carries the album as its hover text and caption line; the
-        // state stays empty so Discord does not print the album twice.
-        assert_eq!(
-            presence_lines(COVER, Some(ALBUM)),
-            (String::new(), Some(ALBUM.to_string()))
-        );
-        // Without a cover there is nothing to hover: the album goes on the
-        // state line.
-        assert_eq!(presence_lines(None, Some(ALBUM)), (ALBUM.to_string(), None));
-        // FIP publishes no album: no line at all, and never the station name.
-        assert_eq!(presence_lines(COVER, None), (String::new(), None));
-        assert_eq!(presence_lines(COVER, Some("   ")), (String::new(), None));
-        // A cover that `discord.rs` would refuse is not a caption.
-        assert_eq!(
-            presence_lines(Some("http://insecure.invalid/x.jpg"), Some(ALBUM)),
-            (ALBUM.to_string(), None)
-        );
+        assert_eq!(presence_state(Some(ALBUM)), ALBUM);
+        assert_eq!(presence_state(Some("  Dummy  ")), "Dummy");
+        // A provider with no album leaves the line empty instead of naming the
+        // station there; the profile is the song, the artist and the album.
+        assert_eq!(presence_state(None), "");
+        assert_eq!(presence_state(Some("   ")), "");
     }
 
     #[test]

@@ -51,11 +51,10 @@ pub struct Presence {
     pub name: String,
     /// Artist, or the station tagline when nothing is on air.
     pub details: String,
+    /// Album. Discord prints it under the artist; nothing goes on
+    /// `assets.large_text`, which Discord also prints as a line.
     pub state: String,
     pub large_image: Option<String>,
-    /// Cover caption and hover text. Discord prints it as a line under `state`
-    /// as well as on hover, so it must never repeat what `state` already says.
-    pub large_text: Option<String>,
     /// Unix seconds. Discord activity timestamps are milliseconds.
     pub started_at: Option<i64>,
     pub ends_at: Option<i64>,
@@ -102,13 +101,6 @@ impl Presence {
             .filter(|url| url.starts_with("https://"))
         {
             assets.insert("large_image".into(), json!(clip(url, ASSET_URL_LIMIT)));
-        }
-        if let Some(text) = self
-            .large_text
-            .as_deref()
-            .filter(|text| !text.trim().is_empty())
-        {
-            assets.insert("large_text".into(), json!(clip(text, DETAILS_LIMIT)));
         }
         if !assets.is_empty() {
             activity.insert("assets".into(), Value::Object(assets));
@@ -551,9 +543,8 @@ mod tests {
         Presence {
             name: "Tonight you might".into(),
             details: "Synthia".into(),
-            state: "FIP".into(),
+            state: "Now That's What I Call Music! 39".into(),
             large_image: Some("https://www.radiofrance.fr/pikapi/images/abc/400x400".into()),
-            large_text: Some("FIP".into()),
             started_at: Some(1_796_880_382),
             ends_at: Some(1_796_880_605),
             button_label: "Listen on FIP".into(),
@@ -576,10 +567,16 @@ mod tests {
         assert_eq!(activity["status_display_type"], 0);
         assert_eq!(activity["name"], "Tonight you might");
         assert_eq!(activity["details"], "Synthia");
-        assert_eq!(activity["state"], "FIP");
+        assert_eq!(activity["state"], "Now That's What I Call Music! 39");
         assert_eq!(activity["timestamps"]["start"], 1_796_880_382_000i64);
         assert_eq!(activity["timestamps"]["end"], 1_796_880_605_000i64);
-        assert_eq!(activity["assets"]["large_text"], "FIP");
+        assert_eq!(
+            activity["assets"]["large_image"],
+            "https://www.radiofrance.fr/pikapi/images/abc/400x400"
+        );
+        // Discord prints `large_text` as a third text line; the album is on
+        // `state`, so nothing may repeat it there.
+        assert!(activity["assets"].get("large_text").is_none());
         assert_eq!(activity["buttons"][0]["label"], "Listen on FIP");
     }
 
@@ -590,7 +587,6 @@ mod tests {
             details: String::new(),
             state: String::new(),
             large_image: Some("http://insecure.invalid/cover.jpg".into()),
-            large_text: None,
             started_at: None,
             ends_at: None,
             button_label: String::new(),

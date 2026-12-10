@@ -186,17 +186,16 @@ Threading model:
   why `Conn::open` reads the handshake reply instead of firing and forgetting.
 - **The song, the artist and the album only.** `SET_ACTIVITY`'s `name`
   overrides the "Listening to …" line, so `Presence.name` is the track title,
-  `details` carries the artist and the album goes on the cover caption. The
-  station is deliberately not named on the profile (the button opens it);
-  without a track, `name` is the station name and `details` its tagline. Never
-  let the header fall back to the app name when a track is on air.
-- **`assets.large_text` is a line, not just a tooltip.** Discord prints it
-  directly under `state`, so it must never repeat it. The player puts the album
-  there when a cover is on screen — it is the image's hover text and the caption
-  line — and leaves `state` empty; without a cover the album goes on `state`
-  instead. Repeating the station there once printed it twice and read as a wrong
-  artist and a wrong album, which is why the station is no longer in the
-  presence at all.
+  `details` carries the artist and `state` the album. The station is
+  deliberately not named on the profile (the button opens it); without a track,
+  `name` is the station name and `details` its tagline. Never let the header
+  fall back to the app name when a track is on air.
+- **Nothing goes on `assets.large_text`.** Discord prints it as a text line
+  under `state`, not just as the cover's hover text, so filling it with the
+  album would print the album twice. It is left unset, and `state` stays empty
+  when the provider publishes no album instead of falling back to the station
+  name: repeating the station there once read as a wrong artist and a wrong
+  album, which is why the station left the presence altogether.
 - The Discord state is shown in the player's bottom status panel (`off (d)`,
   `connecting…`, the note, or `Rich Presence on`), and `d` is listed in the `?`
   help. Do not hide a failed connection: report it there and keep playing.
