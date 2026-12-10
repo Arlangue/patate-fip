@@ -44,9 +44,10 @@ A 100×22 terminal, drawn with the same widgets the player uses:
 - Last.fm "now playing" updates and scrobbles following Last.fm's radio rules
   (track ≥ 30 s, listened for at least half its length or 4 minutes).
 - Sign in and out of Last.fm without leaving the player (`a`).
-- Non-Latin titles (Thai, CJK, Arabic, Devanagari, Hangul, …) are transliterated
-  to ASCII for the screen on Windows, whose console fonts have no glyph for
-  them and would draw "?"; Last.fm still gets the original text.
+- Titles in any script (Thai, CJK, Arabic, …) are shown as the provider sends
+  them: on Windows the player switches the console to UTF-8 so the bytes decode
+  correctly. The window's font still needs the glyphs — Windows Terminal falls
+  back to the installed fonts, the legacy console does not.
 - No Last.fm key or secret ships with the player; credentials stay in your config
   file, outside the repository.
 

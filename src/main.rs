@@ -1,6 +1,7 @@
 mod app;
 mod audio;
 mod config;
+mod console;
 mod icon;
 mod lastfm;
 mod metadata;
@@ -67,6 +68,8 @@ struct Cli {
 
 fn main() -> Result<()> {
     icon::apply();
+    // Hold the guard for the whole run: `--now` and the TUI both write UTF-8.
+    let _console = console::utf8();
     let cli = Cli::parse();
     let mut config = Config::load();
 

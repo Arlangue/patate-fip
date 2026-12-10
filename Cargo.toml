@@ -15,9 +15,6 @@ path = "src/main.rs"
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"
 
-[target.'cfg(windows)'.dependencies]
-deunicode = "1.6.2"
-
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }

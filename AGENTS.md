@@ -79,6 +79,7 @@ Windows, without a console, or when the resource is missing.
 | --- | --- |
 | `src/main.rs` | CLI parsing, command dispatch, terminal setup/teardown |
 | `src/icon.rs` | Windows-only: puts the embedded icon on the console window |
+| `src/console.rs` | Windows-only: switches the console to UTF-8 for the run |
 | `src/stations.rs` | Static station catalogue and stream URLs |
 | `src/metadata.rs` | Now-playing fetchers: RadioKing widget API, Radio France `livemeta` |
 | `src/audio.rs` | Audio thread: HTTP stream -> buffered reader -> rodio MP3 decoder |
@@ -146,11 +147,11 @@ Threading model:
 ## Code conventions
 
 - Keep modules focused; UI code stays free of network and audio calls.
-- Track text reaches the screen through `ui::display`. The Windows console fonts
-  have no Thai, CJK, Arabic, Hebrew, Indic or Hangul glyphs and draw them as "?",
-  so on Windows the TUI shows an ASCII transliteration (`deunicode`) while the
-  stored `Track` keeps the original string for Last.fm. Never transliterate a
-  title before scrobbling it.
+- Track text is rendered verbatim: no transliteration, no ASCII folding, so the
+  screen and Last.fm always show the same string. On Windows `console::utf8()`
+  switches the output code page to UTF-8 for the run (`main` holds the guard);
+  a window whose font lacks a script's glyphs still draws "?", which is a
+  terminal setting, not something the player should rewrite.
 - Prefer `anyhow` at binary boundaries and `String` error messages across
   thread channels.
 - Do not add blocking network calls to the main TUI loop.
